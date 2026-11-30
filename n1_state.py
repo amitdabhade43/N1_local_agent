@@ -14,9 +14,10 @@ from typing import Any
 class ApprovalStore(dict):
     """Pending write approvals keyed by action_id, with expiry and a hard cap."""
 
-    def __init__(self, max_pending: int = 50) -> None:
+    def __init__(self, max_pending: int = 50, max_per_session: int = 10) -> None:
         super().__init__()
         self.max_pending = max(1, int(max_pending))
+        self.max_per_session = max(1, int(max_per_session))
         self.lock = threading.RLock()
 
     def purge_expired(self, now: float | None = None) -> int:
@@ -28,9 +29,17 @@ class ApprovalStore(dict):
                 self.pop(key, None)
             return len(stale)
 
-    def is_full(self) -> bool:
+    def is_full(self, session_id: str | None = None) -> bool:
+        """True when the store is at capacity, or (with ``session_id``) when that one chat
+        already holds ``max_per_session`` cards. The per-session cap stops a prompt-injected
+        model from flooding the user with approval cards (approval fatigue)."""
         with self.lock:
-            return len(self) >= self.max_pending
+            if len(self) >= self.max_pending:
+                return True
+            if session_id is not None:
+                held = sum(1 for item in self.values() if item.get("session_id") == session_id)
+                return held >= self.max_per_session
+            return False
 
     def has_session(self, session_id: str) -> bool:
         with self.lock:

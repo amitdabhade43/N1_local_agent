@@ -28,7 +28,8 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-TOKEN_HEADER = "x-n1-token"
+# Header NAME, not a secret.
+TOKEN_HEADER = "x-n1-token"  # nosec B105
 PUBLIC_API_PATHS = frozenset({"/api/health"})
 LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 BASE_DIR = Path(__file__).resolve().parent
@@ -113,12 +114,21 @@ def inject_token(html: str, token: str) -> str:
     return html[:match.end()] + shim + html[match.end():]
 
 
+# The UI is fully self-contained, so nothing external is ever allowed: injected markup (for
+# example an <img> built from model output) cannot load or send data to another origin.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; form-action 'self'; "
+    "base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+)
+
+
 def html_response(path: Path, token: str) -> HTMLResponse:
     html = inject_token(path.read_text(encoding="utf-8"), token)
     return HTMLResponse(html, headers={
         "Cache-Control": "no-store",
         "X-Frame-Options": "DENY",
-        "Content-Security-Policy": "frame-ancestors 'none'",
+        "Content-Security-Policy": CONTENT_SECURITY_POLICY,
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
     })

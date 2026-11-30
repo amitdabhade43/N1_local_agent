@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 import n1_audit
+import n1_policy
 import n1_security
 import n1_state
 import ninja_native  # after load_dotenv so NINJA_* settings from .env are visible
@@ -94,6 +95,8 @@ Rules:
 - For requests for names, emails, or selected fields, return only the requested fields from tool results.
 - Do not repeat identical tool calls.
 """
+# Security rules always come first so nothing in the prompt body can outrank them.
+SYSTEM_PROMPT = n1_policy.PROMPT_SECURITY_RULES + SYSTEM_PROMPT
 
 app = FastAPI(title="NinjaOne Local Expert Agent")
 # Token auth + Host allowlist + token-bearing "/" and studio routes.
@@ -336,11 +339,29 @@ async def get_tools():
         return _tools
 
 
+def _is_live_approval(parsed: Any) -> bool:
+    """True only when the server really holds that pending action.
+
+    Tool output can contain attacker-controlled NinjaOne text; it must never be able to
+    conjure an approval card (or a deceptive one) by echoing {"approval_required": true}.
+    """
+    return (
+        isinstance(parsed, dict)
+        and bool(parsed.get("approval_required"))
+        and _pending_approval_backend(str(parsed.get("action_id") or "")) is not None
+    )
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def _mcp_write_request(tool_name: str, arguments: dict[str, Any]):
     """Return (method, concrete_path, body) for a request whose method can be inspected."""
     short_name = tool_name.rsplit("__", 1)[-1].casefold()
     if short_name in {"execute_endpoint", "call"}:
         endpoint = str(arguments.get("endpoint") or "").strip()
+        if _CONTROL_CHARS.search(endpoint):  # e.g. a newline smuggling a second request line
+            return None
         parts = endpoint.split(None, 1)
         if len(parts) != 2:
             return None
@@ -368,6 +389,8 @@ def _mcp_write_request(tool_name: str, arguments: dict[str, Any]):
 
     if short_name in {"execute_raw_request", "raw_call"}:
         request = str(arguments.get("request") or "").strip()
+        if _CONTROL_CHARS.search(request):
+            return None
         parts = request.split(None, 1)
         if len(parts) != 2:
             return None
@@ -514,7 +537,8 @@ def _mcp_validate_call(method: str, path: str, tool_name: str,
     return {"ok": True, "operation": operation, "query": query, "path_params": path_params}
 def _mcp_approval_action(session_id: str, tool: Any, arguments: dict[str, Any],
                          method: str, path: str, body: Any,
-                         direct_mcp_call: bool = False) -> dict[str, Any]:
+                         direct_mcp_call: bool = False,
+                         operation_id: str | None = None) -> dict[str, Any]:
     action_id = secrets.token_urlsafe(24)
     summary = f"Review the exact {method} request and target before execution."
     action = {
@@ -525,13 +549,14 @@ def _mcp_approval_action(session_id: str, tool: Any, arguments: dict[str, Any],
         "method": method,
         "path": path,
         "body": body,
+        "operation_id": operation_id,
         "summary": summary,
         "execution_mode": "direct_mcp_call" if direct_mcp_call else "approval_token",
         "expires_at": time.time() + 600,
     }
     with _mcp_pending_lock:
         _mcp_pending_actions.purge_expired()
-        if _mcp_pending_actions.is_full():
+        if _mcp_pending_actions.is_full(session_id):
             raise RuntimeError("Too many pending MCP approvals. Approve, reject, or clear an existing request first.")
         _mcp_pending_actions[action_id] = action
     n1_audit.audit("action_prepared", session_id, action_id=action_id, method=method,
@@ -618,12 +643,25 @@ def wrap_mcp_write_tools(tools):
                         "executed": False,
                     }, ensure_ascii=False)
                 operation = validation["operation"]
+                blocked = n1_policy.policy_block_reason(operation.get("id"))
+                if blocked:
+                    n1_audit.audit("action_blocked_policy", _mcp_active_session.get(),
+                                   operation_id=operation.get("id"), method=method, path=path,
+                                   reason="high-risk operation", backend="mcp")
+                    return json.dumps({"error": blocked, "executed": False,
+                                       "blocked_by_policy": True}, ensure_ascii=False)
                 if method == "GET" or operation.get("read_only"):
                     # GET and spec-confirmed read-only POST queries are safe to run directly.
                     safe_arguments = {key: value for key, value in arguments.items() if key != "approval_token"}
-                    return await ninja_native.core.NINJA_TOOL_REGISTRY.aexecute(
+                    read_result = await ninja_native.core.NINJA_TOOL_REGISTRY.aexecute(
                         "mcp::" + _tool.name, safe_arguments
                     )
+                    markers = n1_policy.injection_markers(read_result)
+                    if markers:
+                        n1_audit.audit("injection_suspected", _mcp_active_session.get(),
+                                       operation_id=operation.get("id"), reason=",".join(markers),
+                                       backend="mcp")
+                    return read_result
                 if method not in {"POST", "PUT", "PATCH"}:
                     return json.dumps({"error": f"Unsupported HTTP method {method}.", "executed": False})
 
@@ -642,7 +680,7 @@ def wrap_mcp_write_tools(tools):
 
                 action = _mcp_approval_action(
                     session_id, _tool, arguments, method, path, body,
-                    direct_mcp_call=direct_call,
+                    direct_mcp_call=direct_call, operation_id=operation.get("id"),
                 )
                 return json.dumps(action, ensure_ascii=False, default=str)
             except Exception as exc:
@@ -701,6 +739,13 @@ async def execute_mcp_pending_action(action_id: str, session_id: str) -> dict[st
             n1_audit.audit("action_expired", session_id, action_id=action_id,
                            method=action.get("method"), path=action.get("path"), backend="mcp")
             return {"ok": False, "error": "Approval request expired. Ask the agent to prepare it again."}
+        blocked = n1_policy.policy_block_reason(action.get("operation_id"))
+        if blocked:
+            _mcp_pending_actions.pop(action_id, None)  # it must never execute
+            n1_audit.audit("action_blocked_policy", session_id, action_id=action_id,
+                           operation_id=action.get("operation_id"), reason="high-risk operation",
+                           backend="mcp")
+            return {"ok": False, "error": blocked}
         # Consume before execution: repeated clicks cannot submit the write twice.
         _mcp_pending_actions.pop(action_id, None)
     n1_audit.audit("action_approved", session_id, action_id=action_id, method=action.get("method"),
@@ -1141,7 +1186,7 @@ async def run_direct_mcp_tool(tool_name: str, arguments: dict, operation: str,
     if progress_callback:
         progress_callback({"stage": "activity", "message": f"Received result from MCP tool {tool_name}",
                            "activity_event": result_event})
-        if isinstance(parsed, dict) and parsed.get("approval_required"):
+        if _is_live_approval(parsed):
             approval_event = {"kind": "approval_required", "action": parsed}
             activity.append(approval_event)
             progress_callback({"stage": "activity", "message": "Approval request prepared; no change executed",
@@ -1514,7 +1559,7 @@ class _MCPStreamCallbacks(AsyncCallbackHandler):
             event["success"] = succeeded
         self._publish(event, f"Received result from MCP tool {name}")
         parsed = parse_mcp_result(output)
-        if isinstance(parsed, dict) and parsed.get("approval_required"):
+        if _is_live_approval(parsed):
             self._publish({"kind": "approval_required", "action": parsed},
                           "Approval request prepared; no change executed")
 
@@ -1650,7 +1695,7 @@ async def run_agent(session_id: str, model_id: str, message_content: Any, base_u
                 result_event["success"] = result_ok
             activity.append(result_event)
             parsed_tool_result = parse_mcp_result(tool_result)
-            if isinstance(parsed_tool_result, dict) and parsed_tool_result.get("approval_required"):
+            if _is_live_approval(parsed_tool_result):
                 activity.append({
                     "kind": "approval_required",
                     "action": parsed_tool_result,

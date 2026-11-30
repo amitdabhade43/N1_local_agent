@@ -223,3 +223,20 @@ Chat histories and pending approvals are held in bounded in-memory stores (sessi
 - `requirements.txt` / `requirements-dev.txt` hold the loose, human-edited constraints. `requirements.lock` / `requirements-dev.lock` are the exact, cross-platform pins that `run.ps1` and CI install. Regenerate them after editing the `.txt` files: `uv pip compile requirements.txt --universal --python-version 3.12 -o requirements.lock` (same for the dev file).
 - `run.ps1` installs dependencies only when the lock file changed and starts the app with `python app.py`, which loads `.env` itself (`HOST` defaults to `127.0.0.1`, `PORT` to `8080`).
 - CI (`.github/workflows/ci.yml`) runs ruff (syntax errors and undefined names) and the test suite on Ubuntu and Windows for every push and pull request.
+
+## Security model
+
+Prompt injection cannot be prevented: anything the model reads (device names, ticket text, notes, custom fields) may contain instructions, and a model can be fooled. N1 therefore assumes the model *will* sometimes be fooled and limits what a fooled model can do, in code:
+
+| Threat | Control (enforced in code, not by the prompt) |
+|---|---|
+| Injected text makes the agent change something | Every POST/PUT/PATCH needs a human click on an approval card built from server-side data; DELETE is blocked; approvals are single-use, session-bound and expire |
+| Injected text steers the agent to a dangerous write | `n1_policy.HIGH_RISK_OPERATION_IDS` (run script on device, webhooks, technicians, roles and permissions, policies, device and invoice approval, installer) can never be prepared; no card is created. Re-checked when the card is approved. Enable one deliberately with `N1_ALLOW_HIGH_RISK_OPERATIONS=<operationId>,...` in `.env` (the model cannot change this) |
+| A new API operation silently skips approval | Approval-free non-GET operations are an explicit allowlist (`READ_ONLY_POST_OPERATION_IDS`); tests fail when the OpenAPI spec adds a sensitive write that nobody has classified |
+| Forged or deceptive approval card | Cards are produced only from the server's pending-action store; tool output can never create one. Card text (summary, method, path, body) is never model-written |
+| Approval fatigue | At most 10 pending cards per chat |
+| Credential theft / SSRF | Request paths must be a single `/`-rooted path (no `@host`, `.host`, `//`, dot-segments, control characters) before the bearer token is attached; credential, routing and method-override headers are never forwarded; MCP requests containing control characters are refused |
+| Data leaving through the browser | Strict CSP (no external origins at all), no markup rendering of model output (`textContent` only), framing blocked |
+| Unnoticed attacks | Tool results containing instruction-like text are flagged to the model (`security_notice`) and logged (`injection_suspected`, without the content); every approval event is in the audit log |
+
+The system prompts also start with security rules, but they are defence in depth only. Residual risk: a fooled model can still *propose* an allowed write (for example a contact edit) and the human gate is then the control, so read the card. CI runs ruff, bandit and pip-audit against the hash-pinned lock files.

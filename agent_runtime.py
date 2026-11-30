@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Any, Callable
 import json
+import logging
 import re
 import time
 import inspect
@@ -65,7 +66,9 @@ class EventBus:
             try:
                 callback(event)
             except Exception:
-                # Observability must not turn a successful API call into a failure.
+                # Observability must not turn a successful API call into a failure,
+                # but a broken subscriber must not be invisible either.
+                logging.getLogger("n1.events").warning("Event subscriber failed", exc_info=True)
                 continue
 
 

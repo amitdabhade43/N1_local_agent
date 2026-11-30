@@ -63,6 +63,12 @@ def is_delete_operation(method: str, path: str, operation_id: str, summary: str)
     return False
 
 
+# Non-GET operations that run WITHOUT an approval card. Deliberately an explicit allowlist:
+# a naming heuristic alone could silently turn a mutating operation of a future spec into an
+# approval-free one. tests/test_prompt_injection_security.py pins this against the real spec.
+READ_ONLY_POST_OPERATION_IDS = frozenset({"getTicketsByBoard"})
+
+
 def is_read_only_operation(method: str, operation_id: str, summary: str) -> bool:
     """Recognize the small set of POST operations explicitly documented as reads."""
     method = method.upper()
@@ -72,6 +78,8 @@ def is_read_only_operation(method: str, operation_id: str, summary: str) -> bool
         return False
     operation_name = operation_id.lower()
     description = summary.strip().lower()
+    if operation_id not in READ_ONLY_POST_OPERATION_IDS:
+        return False
     read_name = operation_name.startswith(("get", "list", "search", "find", "query", "fetch", "retrieve"))
     read_summary = description.startswith(("get ", "list ", "search ", "find ", "retrieve "))
     return read_name and read_summary

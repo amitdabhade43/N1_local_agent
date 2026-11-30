@@ -10,7 +10,8 @@ import json
 import os
 import re
 import shutil
-import subprocess
+# Reviewed: subprocess is only used with a fixed argv list and no shell, never with user input.
+import subprocess  # nosec B404
 import threading
 import time
 from typing import Any
@@ -65,7 +66,7 @@ def _status_output() -> str:
     for args in ([executable, "server", "status", "--output", "json"],
                  [executable, "server", "status"]):
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # nosec B603
                 args, capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=6, check=False,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

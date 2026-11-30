@@ -13,6 +13,7 @@ from urllib.parse import quote
 import requests
 from openai import OpenAI
 import n1_audit
+import n1_policy
 from n1_state import ApprovalStore
 from agent_runtime import AgentDefinition, AgentRegistry, EventBus, RuntimeEvent, SkillRegistry, SubagentManager, TaskRegistry, ToolDefinition, ToolRegistry
 from ninja_openapi import (build_operations, describe_operation, operation_document, validate_payload, is_delete_operation, operation_field_entries, build_field_catalog, compare_spec_documents, schema_field_entries, expand_refs)
@@ -277,6 +278,15 @@ def _serialize_query(query):
     return result
 
 
+# Never forwarded to NinjaOne, whatever a caller asks for: credentials, routing, hop-by-hop
+# and HTTP method-override headers (which could turn an approved PATCH/GET into a DELETE).
+_FORBIDDEN_HEADERS = frozenset({
+    "authorization", "cookie", "host", "content-length", "transfer-encoding", "connection",
+    "proxy-authorization", "forwarded", "x-forwarded-for", "x-forwarded-host",
+    "x-http-method-override", "x-method-override", "x-http-method",
+})
+
+
 def http_request(method, path, query=None, body=None, media_type="application/json",
                  extra_headers=None, approved=False, read_only=False):
     """Execute a validated request; state-changing methods require a consumed approval."""
@@ -285,6 +295,10 @@ def http_request(method, path, query=None, body=None, media_type="application/js
         raise ValueError("Delete execution is disabled by policy.")
     if method not in {"GET", "POST", "PUT", "PATCH"}:
         raise ValueError(f"Unsupported HTTP method: {method}")
+    n1_policy.validate_request_path(path)  # BASE + path is concatenation: never leave the NinjaOne host
+    for header_name in (extra_headers or {}):  # validate before any network call (token fetch included)
+        if str(header_name).lower() in _FORBIDDEN_HEADERS:
+            raise ValueError(f"Header '{header_name}' cannot be overridden.")
     if method in {"POST", "PUT", "PATCH"} and not (approved or read_only):
         raise ValueError("State-changing API requests must pass through explicit user approval.")
 
@@ -297,7 +311,7 @@ def http_request(method, path, query=None, body=None, media_type="application/js
 
     headers = {"Authorization": "Bearer " + token(), "Accept": "application/json"}
     for name, value in (extra_headers or {}).items():
-        if name.lower() in {"authorization", "cookie", "host", "content-length"}:
+        if name.lower() in _FORBIDDEN_HEADERS:
             raise ValueError(f"Header '{name}' cannot be overridden.")
         headers[name] = str(value)
     kwargs = {"params": _serialize_query(query), "timeout": 90, "headers": headers}
@@ -798,6 +812,9 @@ def _prepare_batch_mutation(op, requests_to_prepare, summary, skipped_items=None
         return err("Mutation blocked: no active chat session is associated with this request.")
     if not requests_to_prepare:
         return err("No device updates were prepared.")
+    blocked = n1_policy.policy_block_reason(op["id"])
+    if blocked:
+        return err(blocked)
     action_id = secrets.token_urlsafe(24)
     action = {
         "action_id": action_id,
@@ -811,7 +828,7 @@ def _prepare_batch_mutation(op, requests_to_prepare, summary, skipped_items=None
     }
     with _pending_lock:
         _pending_actions.purge_expired()
-        if _pending_actions.is_full():
+        if _pending_actions.is_full(session_id):
             return err("Too many pending approval requests. Approve, reject or clear an existing request first.")
         _pending_actions[action_id] = action
     n1_audit.audit("batch_prepared", session_id, action_id=action_id, operation_id=op["id"],
@@ -842,6 +859,9 @@ def _prepare_mutation(op, path, query, body, headers=None):
     session_id = getattr(_active_session, "value", None)
     if not session_id:
         return err("Mutation blocked: no active chat session is associated with this request.")
+    blocked = n1_policy.policy_block_reason(op["id"])
+    if blocked:
+        return err(blocked)
     request_body = op.get("request_body") or {}
     media_type = request_body.get("media_type") or "application/json"
     if media_type not in {"application/json", "application/x-www-form-urlencoded"}:
@@ -865,7 +885,7 @@ def _prepare_mutation(op, path, query, body, headers=None):
     }
     with _pending_lock:
         _pending_actions.purge_expired()
-        if _pending_actions.is_full():
+        if _pending_actions.is_full(session_id):
             return err("Too many pending approval requests. Approve, reject or clear an existing request first.")
         _pending_actions[action_id] = action
     n1_audit.audit("action_prepared", session_id, action_id=action_id,
@@ -920,6 +940,13 @@ def execute_pending_action(action_id, session_id):
             n1_audit.audit("action_expired", session_id, action_id=action_id,
                            operation_id=action.get("operation_id"), backend="native")
             return {"ok": False, "error": "Approval request expired. Ask the agent to prepare it again."}
+        blocked = n1_policy.policy_block_reason(action.get("operation_id"))
+        if blocked:
+            _pending_actions.pop(action_id, None)  # it must never execute
+            n1_audit.audit("action_blocked_policy", session_id, action_id=action_id,
+                           operation_id=action.get("operation_id"), reason="high-risk operation",
+                           backend="native")
+            return {"ok": False, "error": blocked}
         # Check scope BEFORE consuming: a configuration problem must not destroy the
         # prepared action; the user can fix .env and approve the same card again.
         scopes = set(re.split(r"[\s,]+", SCOPE.strip().lower()))
@@ -1091,6 +1118,12 @@ def t_call(a):
         return err(f"Unknown operation_id. Likely matches: {sug or 'none'}. Use search_api.")
     if is_delete_operation(op["method"], op["path"], op["id"], op.get("summary", "")):
         return err("Delete operations are disabled by policy and cannot be prepared or executed.")
+    blocked = n1_policy.policy_block_reason(op["id"])
+    if blocked:
+        n1_audit.audit("action_blocked_policy", getattr(_active_session, "value", None),
+                       operation_id=op["id"], method=op["method"], path=op["path"],
+                       reason="high-risk operation", backend="native")
+        return err(blocked)
     if not op.get("read_only"):
         media_type = (op.get("request_body") or {}).get("media_type")
         if media_type and media_type not in {"application/json", "application/x-www-form-urlencoded"}:
@@ -1130,6 +1163,11 @@ def t_call(a):
             result["partial"] = True
             result["count_scope"] = "current page only"
             result["pagination_note"] = getattr(rows, "note", "The API returned one page only.")
+        markers = n1_policy.injection_markers(json.dumps(result, default=str))
+        if markers:
+            result["security_notice"] = n1_policy.SECURITY_NOTICE
+            n1_audit.audit("injection_suspected", getattr(_active_session, "value", None),
+                           operation_id=op["id"], reason=",".join(markers), backend="native")
         encoded = json.dumps(result, default=str)
         if len(encoded) > MAX_CHARS and isinstance(result.get("rows"), list):
             result["rows"] = result["rows"][:10]
@@ -1424,7 +1462,7 @@ def specialist_instructions(question):
     )
 
 
-SYSTEM = """You are a reliable NinjaOne API agent. Use the bundled official NinjaOne OpenAPI specification as the source of truth.
+SYSTEM = n1_policy.PROMPT_SECURITY_RULES + """You are a reliable NinjaOne API agent. Use the bundled official NinjaOne OpenAPI specification as the source of truth.
 
 For NinjaOne data questions, call tools; never invent records, totals, fields, permissions or endpoint behavior. For greetings and unrelated questions, answer briefly.
 
