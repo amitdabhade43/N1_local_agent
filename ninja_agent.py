@@ -14,6 +14,7 @@ import requests
 from openai import OpenAI
 import n1_audit
 import n1_policy
+import n1_reports
 from n1_state import ApprovalStore
 from agent_runtime import AgentDefinition, AgentRegistry, EventBus, RuntimeEvent, SkillRegistry, SubagentManager, TaskRegistry, ToolDefinition, ToolRegistry
 from ninja_openapi import (build_operations, describe_operation, operation_document, validate_payload, is_delete_operation, operation_field_entries, build_field_catalog, compare_spec_documents, schema_field_entries, expand_refs)
@@ -557,13 +558,23 @@ def _field_value(record, field_path):
 
 
 def shape(rows, where=None, contains=None, group_by=None, fields=None, count_only=False, limit=MAX_ROWS):
+    missing_fields = []
     if where:
+        if rows:
+            missing_fields = [k for k in where
+                              if not any(isinstance(r, dict) and _field_value(r, k) is not None for r in rows)]
         rows = [r for r in rows if isinstance(r, dict) and
                 all(str(_field_value(r, k)).lower() == str(v).lower() for k, v in where.items())]
     if contains:
         c = str(contains).lower()
         rows = [r for r in rows if c in json.dumps(r).lower()]
     out = {"total": len(rows)}
+    if missing_fields:
+        out["warning"] = (
+            f"The field(s) {', '.join(missing_fields)} do not exist (or are empty) in these records, so the "
+            "total is not a real count for that filter. Do not report it; check the field name with "
+            "inspect_api or search_fields."
+        )
     if count_only:
         return out
     if group_by:
@@ -1283,6 +1294,117 @@ def t_resolve(a):
     return json.dumps(result, default=str)
 
 
+_DOMAIN_NOTE = (
+    "Domain = the DNS suffix of each device's dnsName. The Windows Active Directory domain is not in the "
+    "bulk device list, and devices without an FQDN (workgroup, no DNS name) cannot be matched."
+)
+
+
+def t_count_devices_by_domain(a):
+    target = n1_reports.normalize_domain(a.get("domain"))
+    if not target:
+        return err("Provide a DNS domain such as contoso.com (letters, digits, hyphens and dots only).")
+    op = OPS.get("getDevices")
+    if not op:
+        return err("The getDevices operation is not available in the loaded API catalog.")
+    rows = fetch(op, op["path"], {})
+    if getattr(rows, "complete", True) is False:
+        return err("The device inventory could not be read completely, so I will not give a possibly "
+                   "incomplete count.")
+    devices = [r for r in rows if isinstance(r, dict)]
+    under, without, fleet = n1_reports.analyse(devices, target)
+
+    if not under:
+        near = n1_reports.suggestions(target, fleet)
+        if near:
+            return json.dumps({
+                "needs_selection": True, "domain": target, "options": near,
+                "message": n1_reports.options_message(
+                    f'No device DNS name is in "{target}". Did you mean one of these domains?', near),
+            })
+        return json.dumps({
+            "domain": target, "count": 0, "total_devices": len(devices),
+            "devices_without_dns_domain": without, "complete": True, "note": _DOMAIN_NOTE,
+            "message": f'No device has a DNS name in "{target}".',
+        })
+
+    options = n1_reports.build_options(target, under)
+    chosen = None
+    scope = str(a.get("scope") or "").strip().lower()
+    if a.get("choice") is not None:
+        chosen = next((o for o in options if o["number"] == int(a["choice"])), None)
+    elif scope:
+        if scope in {"all", "with subdomains", "including subdomains", "with_subdomains"}:
+            scope = "with_subdomains"
+        wanted = {scope, n1_reports.normalize_domain(scope)}
+        chosen = next((o for o in options if o["scope"] in wanted), None)
+    elif len(under) == 1:  # every matching device is in one domain: nothing to ask
+        only = next(iter(under))
+        chosen = {"scope": "with_subdomains", "domain": only, "label": only, "devices": under[only]}
+
+    if chosen is None:
+        intro = f'Devices are registered under more than one DNS domain matching "{target}". Which do you mean?'
+        if a.get("choice") is not None or scope:
+            intro = "That choice does not match one of the options. " + intro
+        return json.dumps({"needs_selection": True, "domain": target, "options": options,
+                           "message": n1_reports.options_message(intro, options)})
+
+    def in_scope(domain):
+        if domain is None:
+            return False
+        if chosen["scope"] == "with_subdomains":
+            return domain == target or domain.endswith("." + target)
+        if chosen["scope"] == "exact":
+            return domain == target
+        return domain == chosen["scope"]
+
+    matched = [(r, d) for r, d in ((r, n1_reports.device_domain(r.get("dnsName"))) for r in devices)
+               if in_scope(d)]
+    result = {
+        "domain": target, "scope": chosen["label"], "count": len(matched), "total_devices": len(devices),
+        "devices_without_dns_domain": without, "complete": True,
+        "by_domain": dict(Counter(d for _, d in matched).most_common(20)), "note": _DOMAIN_NOTE,
+    }
+    if a.get("report"):
+        org_names = {}
+        org_op = OPS.get("getOrganizations")
+        if org_op:
+            try:
+                org_names = {o.get("id"): o.get("name") for o in fetch(org_op, org_op["path"], {})
+                             if isinstance(o, dict)}
+            except (requests.RequestException, RuntimeError, ValueError, KeyError):
+                org_names = {}  # the report then carries organization IDs only
+        table = [[r.get("id"), row_name(r), r.get("dnsName"), d, r.get("organizationId"),
+                  org_names.get(r.get("organizationId")), r.get("nodeClass")] for r, d in matched]
+        session_id = getattr(_active_session, "value", None) or "cli"
+        try:
+            meta = n1_reports.REPORTS.add(
+                session_id, n1_reports.safe_filename(chosen["domain"]), n1_reports.build_csv(table), len(table))
+        except ValueError as exc:
+            result["report_error"] = str(exc)
+        else:
+            result["report_ready"] = meta
+            result["report_note"] = "The user can download the CSV from the report card shown in the chat."
+            n1_audit.audit("report_created", session_id, report_id=meta["report_id"],
+                           row_count=meta["rows"], backend="native")
+    return json.dumps(result, default=str)
+
+
+def is_live_approval(parsed):
+    """An approval card is only ever shown for an action the server really holds."""
+    return (isinstance(parsed, dict) and bool(parsed.get("approval_required"))
+            and str(parsed.get("action_id") or "") in _pending_actions)
+
+
+def live_report_event(parsed):
+    """Report metadata from the server's own store, never from tool-output text."""
+    if not (isinstance(parsed, dict) and isinstance(parsed.get("report_ready"), dict)):
+        return None
+    session_id = getattr(_active_session, "value", None) or "cli"
+    entry = n1_reports.REPORTS.get_for_session(str(parsed["report_ready"].get("report_id") or ""), session_id)
+    return n1_reports.ReportStore.public(entry) if entry else None
+
+
 DISPATCH = {
     "search_api": t_search,
     "search_fields": t_search_fields,
@@ -1290,6 +1412,7 @@ DISPATCH = {
     "inspect_api": t_inspect,
     "call_api": t_call,
     "resolve_entity": t_resolve,
+    "count_devices_by_domain": t_count_devices_by_domain,
 }
 
 TOOLS = [
@@ -1350,6 +1473,15 @@ TOOLS = [
             "fields": {"type": "array", "items": {"type": "string"}},
             "limit": {"type": "integer", "minimum": 1, "maximum": 100}
         }, "required": ["operation_id"]}}},
+    {"type": "function", "function": {
+        "name": "count_devices_by_domain",
+        "description": "Count, and optionally export to CSV, NinjaOne devices whose DNS name is in a given domain, exactly and over the complete inventory. Use it for every 'how many devices in <domain>' question. If it returns needs_selection, show its message to the user and wait for their choice, then call again with choice or scope. Set report=true only when the user asked for a report or file.",
+        "parameters": {"type": "object", "properties": {
+            "domain": {"type": "string", "description": "DNS domain such as contoso.com"},
+            "choice": {"type": "integer", "minimum": 1, "description": "Option number the user picked from a needs_selection answer"},
+            "scope": {"type": "string", "description": "'exact', 'with_subdomains', or one specific domain from the options"},
+            "report": {"type": "boolean", "description": "Also create a downloadable CSV report"},
+        }, "required": ["domain"]}}},
 ]
 
 
@@ -1520,6 +1652,7 @@ Descriptive summary behavior:
 - Match the depth to the request: concise for simple questions; structured and more descriptive when the user explicitly asks for detail or a summary.
 - Never add business impact, root cause, risk level, health interpretation, or recommendations unless the returned fields or an explicit documented rule support that conclusion.
 - If evidence is missing or ambiguous, say what cannot be established instead of filling the gap with a plausible explanation."""
+SYSTEM += n1_reports.PROMPT_DOMAIN_GUIDANCE
 
 
 

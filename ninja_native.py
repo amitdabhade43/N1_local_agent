@@ -639,6 +639,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 "verification": f"Verified result from {tool}" if tool else "Verification completed",
                 "metric": f"Timing recorded for {event.get('stage', 'operation')}",
                 "approval_required": "Approval request prepared; no change executed",
+                "report_ready": "Report ready for download",
                 "policy": "Policy check",
                 "clarification": "Clarification required",
             }
@@ -813,8 +814,11 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                                  "tool": tc[0], "elapsed_ms": round((time.perf_counter() - tool_started) * 1000, 1)})
                 try:
                     prepared = json.loads(out)
-                    if prepared.get("approval_required"):
+                    if core.is_live_approval(prepared):
                         record_activity({"kind": "approval_required", "action": prepared})
+                    report = core.live_report_event(prepared)
+                    if report:
+                        record_activity({"kind": "report_ready", "report": report})
                 except (ValueError, AttributeError):
                     pass
                 msgs += [{"role": "assistant", "content": m.content},
@@ -902,8 +906,11 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                              "tool": tc.function.name, "elapsed_ms": round((time.perf_counter() - tool_started) * 1000, 1)})
             try:
                 prepared = json.loads(out)
-                if prepared.get("approval_required"):
+                if core.is_live_approval(prepared):
                     record_activity({"kind": "approval_required", "action": prepared})
+                report = core.live_report_event(prepared)
+                if report:
+                    record_activity({"kind": "report_ready", "report": report})
             except (ValueError, AttributeError):
                 pass
             msgs.append({"role": "tool", "tool_call_id": tc.id, "content": out})

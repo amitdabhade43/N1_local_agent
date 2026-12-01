@@ -18,7 +18,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -31,6 +31,7 @@ from pydantic import BaseModel
 load_dotenv()
 import n1_audit
 import n1_policy
+import n1_reports
 import n1_security
 import n1_state
 import ninja_native  # after load_dotenv so NINJA_* settings from .env are visible
@@ -1991,6 +1992,20 @@ async def clear_session(session_id: str):
     ninja_native.clear_session(session_id)
     _mcp_pending_actions.clear_session(session_id)
     return {"ok": True}
+
+
+@app.get("/api/reports/{report_id}")
+async def download_report(report_id: str, session_id: str = ""):
+    """Serve a generated report to the chat session that created it (token-protected)."""
+    entry = n1_reports.REPORTS.get_for_session(report_id, session_id or None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Report not found or expired.")
+    n1_audit.audit("report_downloaded", session_id, report_id=report_id, row_count=entry["rows"])
+    return Response(
+        content=entry["content"], media_type=entry["media_type"],
+        headers={"Content-Disposition": f'attachment; filename="{entry["filename"]}"',
+                 "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @app.get("/api/health")

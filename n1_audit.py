@@ -25,6 +25,7 @@ _DISABLED = {"off", "none", "disabled", "false", "0"}
 ALLOWED_FIELDS = frozenset({
     "action_id", "operation_id", "method", "path", "backend", "ok", "status_code",
     "reason", "error_class", "item_count", "skipped_count", "succeeded", "failed", "device_id",
+    "report_id", "row_count",
 })
 _MAX_TEXT = 300
 

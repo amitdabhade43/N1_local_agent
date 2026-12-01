@@ -240,3 +240,13 @@ Prompt injection cannot be prevented: anything the model reads (device names, ti
 | Unnoticed attacks | Tool results containing instruction-like text are flagged to the model (`security_notice`) and logged (`injection_suspected`, without the content); every approval event is in the audit log |
 
 The system prompts also start with security rules, but they are defence in depth only. Residual risk: a fooled model can still *propose* an allowed write (for example a contact edit) and the human gate is then the control, so read the card. CI runs ruff, bandit and pip-audit against the hash-pinned lock files.
+
+## Device counts by domain and reports (Native backend)
+
+Ask, for example, "how many devices are in contoso.com" or "give me a report of devices in corp.contoso.com".
+
+- **Domain** means the DNS suffix of each device's `dnsName` (`pc-01.corp.contoso.com` is in `corp.contoso.com`). Matching is by whole label, so `notcorp.contoso.com` and `corp.contoso.com.au` are never counted for `corp.contoso.com`. The Windows Active Directory domain is not part of the bulk device list, so it is not available; devices without an FQDN cannot be matched (the answer states how many).
+- **Ambiguity is never guessed.** If devices sit under several matching domains (`contoso.com`, `corp.contoso.com`, `eu.contoso.com`, ...), the agent lists numbered options with device counts and waits for your choice. If nothing matches, it offers near matches. The count always covers the complete inventory and is refused if the inventory could not be read completely.
+- **Reports** are created only when you ask. The chat shows a *Report ready* card with a **Download CSV** button. Files are kept in server memory for one hour, are bound to your chat session, are limited to 50,000 rows / 5 MB, and require the API token. Spreadsheet formulas in device names (`=`, `+`, `-`, `@`) are neutralised so opening the file cannot execute anything. Creation and download are written to the audit log.
+- **Not supported:** emailing reports and scheduled/recurring reports. The agent says so instead of pretending. (Email would be a data-exfiltration channel and scheduling needs an always-running service, so both need explicit design decisions first.)
+- A `where` filter on a field that no record has now returns a warning instead of a silent `0`.

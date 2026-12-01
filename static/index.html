@@ -252,6 +252,29 @@ function renderApprovalCard(parent,action){
  parent.append(card);
  if(skippedCard)parent.append(skippedCard);
 }
+function renderReportCard(parent,report){
+ const card=document.createElement('section');card.className='approval-card';
+ const heading=document.createElement('div');heading.className='approval-heading';
+ const title=document.createElement('b');title.textContent='Report ready';heading.append(title);
+ const info=document.createElement('p');info.className='approval-summary';
+ info.textContent=(report.filename||'report.csv')+' \u00b7 '+(report.rows??'?')+' rows \u00b7 '+Math.max(1,Math.round((report.size_bytes||0)/1024))+' KB';
+ const note=document.createElement('p');note.className='approval-explanation';
+ note.textContent='Generated from live NinjaOne data and kept for about '+Math.max(1,Math.round((report.expires_in_seconds||0)/60))+' minutes. Emailing and scheduled reports are not available.';
+ const button=document.createElement('button');button.type='button';button.textContent='Download CSV';
+ const status=document.createElement('p');status.className='approval-explanation';
+ button.addEventListener('click',async()=>{
+  button.disabled=true;status.textContent='Downloading\u2026';
+  try{
+   const res=await fetch('/api/reports/'+encodeURIComponent(report.report_id)+'?session_id='+encodeURIComponent(sessionId||''));
+   if(!res.ok)throw new Error(res.status===404?'The report expired or is not available.':'Download failed ('+res.status+').');
+   const url=URL.createObjectURL(await res.blob());
+   const link=document.createElement('a');link.href=url;link.download=report.filename||'report.csv';
+   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   status.textContent='Downloaded.';
+  }catch(error){status.textContent=error.message}finally{button.disabled=false}
+ });
+ card.append(heading,info,note,button,status);parent.append(card);
+}
 function activityKey(item){try{return JSON.stringify(item)}catch{return String(item)}}
  function activityLabel(item){
   const tool=item.tool||'NinjaOne';
@@ -262,6 +285,7 @@ function activityKey(item){try{return JSON.stringify(item)}catch{return String(i
   if(item.kind==='metric')return 'Timing recorded: '+(item.stage||'operation');
   if(item.kind==='policy')return item.message||'Policy check';
   if(item.kind==='clarification')return item.message||'Clarification required';
+  if(item.kind==='report_ready')return 'Report ready for download';
   return item.message||'Execution activity';
  }
  function addActivity(parent,activity,seenKeys){
@@ -276,7 +300,8 @@ function activityKey(item){try{return JSON.stringify(item)}catch{return String(i
    }
    renderApprovalCard(parent,action);
   });
-  const visibleActivity=activity.filter(item=>item.kind!=='approval_required'&&(!seenKeys||!seenKeys.has(activityKey(item))));
+  activity.filter(item=>item.kind==='report_ready'&&(!seenKeys||!seenKeys.has(activityKey(item)))).forEach(item=>renderReportCard(parent,item.report||{}));
+  const visibleActivity=activity.filter(item=>item.kind!=='approval_required'&&item.kind!=='report_ready'&&(!seenKeys||!seenKeys.has(activityKey(item))));
   if(!visibleActivity.length)return;
   const details=document.createElement('details');details.className='tools';
   const summary=document.createElement('summary');summary.textContent='Additional tool activity ('+visibleActivity.length+' events)';details.append(summary);
