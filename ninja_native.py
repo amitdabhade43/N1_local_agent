@@ -783,8 +783,11 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             break
         called = True
         msgs.append(m.model_dump(exclude_none=True))
+        # The presentation-only tool must not disable the existing bounded
+        # parallel GET optimization. Run NinjaOne reads first, then bind UI to them.
+        ninja_tool_calls = [tc for tc in m.tool_calls if tc.function.name != "render_ninja_ui"]
         parallel_read_results = _execute_parallel_read_batch(
-            m.tool_calls, specialist.allowed_tools, tool_fingerprints
+            ninja_tool_calls, specialist.allowed_tools, tool_fingerprints
         )
         if parallel_read_results:
             emit(
@@ -798,7 +801,10 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 "tools": [tc.function.name for tc in m.tool_calls],
             })
         ui_rendered = False
-        for tc in m.tool_calls:
+        ordered_tool_calls = sorted(
+            m.tool_calls, key=lambda tc: 1 if tc.function.name == "render_ninja_ui" else 0
+        )
+        for tc in ordered_tool_calls:
             tool_name = tc.function.name
             try:
                 args = json.loads(tc.function.arguments or "{}")
