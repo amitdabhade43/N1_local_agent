@@ -38,7 +38,7 @@ header{flex:0 0 auto;padding:16px 22px;border-bottom:1px solid var(--line);displ
 .approval-details{margin-top:12px;border-top:1px solid var(--approval-detail-line);padding-top:9px;font-size:12px}
 .approval-details summary,.approval-result summary{cursor:pointer;color:#c6d4e7}
 .approval-details pre,.approval-result pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;color:#c1ccdc;font-size:11px}
-.approval-result{margin-top:14px;padding-top:12px;border-top:1px solid var(--approval-detail-line)}.approval-result p{font-size:13px}
+.approval-result{margin-top:14px;padding-top:12px;border-top:1px solid var(--approval-detail-line)}.approval-result p{font-size:13px}.approval-card-complete>.approval-details,.approval-card-complete>.approval-controls{display:none}.approval-card-complete .approval-summary{margin-bottom:4px}
 .approval-warning{border:1px solid #a34b4b;padding:10px;border-radius:8px;color:#ffaaaa}
 .tools summary{cursor:pointer;padding:10px;background:var(--panel);color:var(--muted)}
 .toolrow{padding:9px 12px;border-top:1px solid var(--line);font-size:12px}
@@ -205,6 +205,9 @@ function renderApprovalCard(parent,action){
     ?(ok?'NinjaOne confirmed the change.':'The change was not confirmed: '+(result.error||result.message||'Unknown error'))
     :(ok?'The request was rejected.':(result.message||'Could not reject the request.'));
    if(decision==='approve'&&ok){
+    card.classList.add('approval-card-complete');
+    title.textContent='Change completed';
+    explanation.textContent='NinjaOne confirmed the approved change. Technical details remain available below.';
     const data=result.result&&typeof result.result==='object'?result.result:{};
     const safeResult={status:'Confirmed',operation:approvalSummary(action),method:(action.method||'WRITE').toUpperCase(),endpoint:action.path||'NinjaOne API request'};
     ['firstName','lastName','email','accessibleDeviceIds','assignedDeviceIds','id','deviceId','userId'].forEach(key=>{
