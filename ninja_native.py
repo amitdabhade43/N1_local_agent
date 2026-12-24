@@ -57,7 +57,7 @@ def _native_tool_result_succeeded(tool_name, output):
     return verification.get("status") in {"verified", "partial"}
 
 
-def _model_completion(client, model_id, messages, require_tool=False, tools=None):
+def _model_completion(client, model_id, messages, require_tool=False, tools=None, usage_callback=None):
     """Call the local OpenAI-compatible model, requiring a function call when supported."""
     kwargs = {
         "model": model_id,
@@ -68,7 +68,15 @@ def _model_completion(client, model_id, messages, require_tool=False, tools=None
     if require_tool:
         kwargs["tool_choice"] = "required"
     try:
-        return client.chat.completions.create(**kwargs).choices[0].message
+        response = client.chat.completions.create(**kwargs)
+        if usage_callback and getattr(response, "usage", None):
+            usage = response.usage
+            usage_callback({
+                "prompt_tokens": getattr(usage, "prompt_tokens", None),
+                "completion_tokens": getattr(usage, "completion_tokens", None),
+                "total_tokens": getattr(usage, "total_tokens", None),
+            })
+        return response.choices[0].message
     except Exception as exc:
         message = str(exc).casefold()
         unsupported = (
@@ -83,7 +91,15 @@ def _model_completion(client, model_id, messages, require_tool=False, tools=None
         # Some OpenAI-compatible local runtimes do not implement tool_choice=required.
         # Retry with the explicit tool-call instruction and fail closed if still no tool.
         kwargs.pop("tool_choice", None)
-        return client.chat.completions.create(**kwargs).choices[0].message
+        response = client.chat.completions.create(**kwargs)
+        if usage_callback and getattr(response, "usage", None):
+            usage = response.usage
+            usage_callback({
+                "prompt_tokens": getattr(usage, "prompt_tokens", None),
+                "completion_tokens": getattr(usage, "completion_tokens", None),
+                "total_tokens": getattr(usage, "total_tokens", None),
+            })
+        return response.choices[0].message
 
 
 def _client(base, api_key=None):
@@ -794,6 +810,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
         m = _model_completion(
             _client(base, api_key), model_id, msgs, require_tool=require_tool,
             tools=[*core.TOOLS, UI_TOOL],
+            usage_callback=lambda usage: record_activity({"kind": "metric", "stage": "llm_usage", **usage}),
         )
         record_activity({"kind": "metric", "stage": "llm_inference",
                          "elapsed_ms": round((time.perf_counter() - inference_started) * 1000, 1)})
