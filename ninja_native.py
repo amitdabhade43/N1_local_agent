@@ -298,7 +298,9 @@ def _resolve_device_access_clarification(question, history):
     assistant_text = assistant_text.replace("\\n", "\n")
     request_pattern = (
         r"(?:"
-        r"\b(?:add|grant|give|provide)\s+(?:the\s+)?(?:device\s+)?"
+        r"^\s*(?:please\s+)?(?:add|grant|give|provide)\s+(?:the\s+)?"
+        r"(?:device\s+)?access\s+[A-Za-z0-9][A-Za-z0-9._-]*\s+to\s+.+?[.!?]*$"
+        r"|\b(?:add|grant|give|provide)\s+(?:the\s+)?(?:device\s+)?"
         r"[A-Za-z0-9][A-Za-z0-9._-]*\s+to\s+.+?\s+"
         r"(?:for\s+)?(?:the\s+)?(?:device\s+)?access(?:\s+list)?\s*$"
         r"|^\s*(?:please\s+)?(?:add|grant|give|provide)\s+"
@@ -325,11 +327,17 @@ def _resolve_device_access_clarification(question, history):
     # Recover the requested device from either device-first or person-first wording.
     original_text = original_request.strip()
     request_match = re.search(
-        r"\b(?:add|grant|give|provide)\s+(?:the\s+)?(?:device\s+)?"
-        r"(?P<device>[A-Za-z0-9][A-Za-z0-9._-]*)\s+to\s+.+?\s+"
-        r"(?:for\s+)?(?:the\s+)?(?:device\s+)?access(?:\s+list)?\s*$",
+        r"^\s*(?:please\s+)?(?:add|grant|give|provide)\s+(?:the\s+)?"
+        r"(?:device\s+)?access\s+(?P<device>[A-Za-z0-9][A-Za-z0-9._-]*)\s+to\s+.+?[.!?]*$",
         original_text, re.I,
     )
+    if not request_match:
+        request_match = re.search(
+            r"\b(?:add|grant|give|provide)\s+(?:the\s+)?(?:device\s+)?"
+            r"(?P<device>[A-Za-z0-9][A-Za-z0-9._-]*)\s+to\s+.+?\s+"
+            r"(?:for\s+)?(?:the\s+)?(?:device\s+)?access(?:\s+list)?\s*$",
+            original_text, re.I,
+        )
     if not request_match:
         request_match = re.search(
             r"^\s*(?:please\s+)?(?:add|grant|give|provide)\s+"
