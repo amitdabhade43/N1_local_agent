@@ -34,6 +34,11 @@
       .ninja-agent-status{display:inline-block!important;width:max-content;border-radius:20px;padding:3px 7px;margin-top:8px!important;background:var(--user-bg);color:var(--accent)!important}
       .ninja-team-note{padding:0 12px 12px;font-size:10px;color:var(--muted)}
       .ninja-subagent-row{padding:9px 12px;border-top:1px solid var(--line);font-size:11px;display:flex;justify-content:space-between;gap:8px}
+      .ninja-genui-status{display:grid;gap:8px;margin:0 0 12px}.ninja-genui-statusrow{display:grid;grid-template-columns:90px 1fr 28px;gap:8px;align-items:center;font-size:10px}
+      .ninja-genui-statusbar{height:7px;background:var(--panel2);border-radius:8px;overflow:hidden}.ninja-genui-statusbar span{height:100%;display:block;background:var(--accent);border-radius:8px}
+      .ninja-genui-timeline{display:grid;gap:0}.ninja-genui-timelineitem{padding:10px 10px 10px 16px;border-left:2px solid var(--line);position:relative}
+      .ninja-genui-timelineitem:before{content:"";position:absolute;left:-5px;top:14px;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+      .ninja-genui-timelineitem b{font-size:11px;display:block}.ninja-genui-timelineitem span{font-size:10px;color:var(--muted);display:block;margin-top:3px}
       @media(max-width:520px){.ninja-genui-head{align-items:flex-start;flex-direction:column}.ninja-genui table{min-width:300px}}
     `;
     document.head.append(css);
@@ -85,7 +90,32 @@
       Object.entries(metrics.status_counts).slice(0,4).forEach(([key,value])=>metricGrid.append(metricCard(key,value)));
     }
     body.append(metricGrid);
-    if (columns.length) {
+    if (spec.component === "health_dashboard" && metrics.status_counts) {
+      const statusWrap=el("div","ninja-genui-status");
+      const total=Object.values(metrics.status_counts).reduce((sum,value)=>sum+Number(value||0),0)||1;
+      Object.entries(metrics.status_counts).slice(0,8).forEach(([label,value])=>{
+        const row=el("div","ninja-genui-statusrow");
+        row.append(el("span","",label));
+        const bar=el("div","ninja-genui-statusbar"),fill=el("span");
+        fill.style.width=Math.max(0,Math.min(100,Number(value||0)*100/total))+"%";
+        bar.append(fill);row.append(bar,el("b","",value));statusWrap.append(row);
+      });
+      body.append(statusWrap);
+    }
+    if (spec.component === "activity_timeline") {
+      const timeline=el("div","ninja-genui-timeline");
+      records.forEach(record=>{
+        const item=el("div","ninja-genui-timelineitem");
+        const heading=record.activityType||record.type||record.subject||record.message||record.name||"Activity";
+        const time=record.activityTime||record.timestamp||record.createdAt||record.date||"";
+        const detail=record.message||record.description||record.summary||"";
+        item.append(el("b","",heading));
+        if(time)item.append(el("span","",time));
+        if(detail && detail!==heading)item.append(el("span","",detail));
+        timeline.append(item);
+      });
+      body.append(timeline);
+    } else if (columns.length) {
       const tableWrap=el("div","ninja-genui-tablewrap"),table=el("table"),thead=el("thead"),hr=el("tr");
       columns.forEach(key=>hr.append(el("th","",key)));
       thead.append(hr);table.append(thead);
@@ -123,5 +153,6 @@
     if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);}
     wrap.append(row);
   }
-  window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent};
+  function reset(){subagentNames.clear();}
+  window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent,reset};
 })();
