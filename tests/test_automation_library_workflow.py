@@ -179,7 +179,7 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertEqual(result["execution_status"], "submitted")
         self.assertEqual(result["script_name"], "Approved inventory check")
         self.assertEqual(result["device_id"], 9001)
-        self.assertRegex(result["submitted_at"], r"^\\d{4}-\\d{2}-\\d{2}T")
+        self.assertRegex(result["submitted_at"], r"^\d{4}-\d{2}-\d{2}T")
         self.assertIn("not successful script completion", result["message"])
         request.assert_called_once()
         self.assertTrue(request.call_args.kwargs["approved"])
