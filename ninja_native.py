@@ -24,6 +24,7 @@ try:
 except (TypeError, ValueError):
     MAX_STEPS = 20
 _ready, _sessions, _clients = False, {}, {}
+_pending_access_clarifications = {}
 
 
 # Cache clients by endpoint because Foundry can receive a new port after restart.
@@ -66,6 +67,37 @@ def _native_tool_result_succeeded(tool_name, output):
     """Use the shared verifier for live-data tool envelopes."""
     verification = core.verify_tool_result(tool_name, output)
     return verification.get("status") in {"verified", "partial"}
+
+
+def _ui_evidence_for_tool(tool_name, output):
+    """Bind UI evidence to registry-declared result provenance, not tool names."""
+    definition = core.NINJA_TOOL_REGISTRY.get(tool_name)
+    result_kind = getattr(definition, "result_kind", "unknown")
+    return extract_ui_evidence(tool_name, output, result_kind=result_kind)
+
+
+def _resume_access_clarification(session_id, reply):
+    """Resume only an exact email choice from this session's pending candidates."""
+    pending = _pending_access_clarifications.get(session_id)
+    if not pending:
+        return None
+    candidate = str(reply or "").strip().strip("<>").casefold()
+    if not re.fullmatch(r"[^<>\\s@]+@[^<>\\s@]+\\.[^<>\\s@]+", candidate):
+        return None
+    choices = pending.get("candidates", {})
+    selected = next((email for email in choices if email.casefold() == candidate), None)
+    if selected is None:
+        available = ", ".join(choices)
+        return (
+            f'"{reply.strip()}" does not exactly match any candidate returned by NinjaOne. '
+            f"Please choose one of these exact email addresses: {available}. "
+            "No change was prepared."
+        )
+    device = pending.get("device")
+    if not device:
+        return "The original device identifier could not be recovered safely. Please submit the access request again. No change was prepared."
+    _pending_access_clarifications.pop(session_id, None)
+    return f"add {device} to <{selected}> for device access"
 
 
 def _model_completion(client, model_id, messages, require_tool=False, tools=None, usage_callback=None):
@@ -696,6 +728,16 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
 
     q = _text(content)
     hist = _sessions.get(session_id, [])[-6:]
+    resumed_access = _resume_access_clarification(session_id, q)
+    if resumed_access and resumed_access.startswith('"'):
+        _sessions[session_id] = (hist + [
+            {"role": "user", "content": q},
+            {"role": "assistant", "content": resumed_access},
+        ])[-12:]
+        return resumed_access, [{"kind": "clarification", "stage": "identity_not_matched",
+                                 "message": "The supplied email did not exactly match a stored NinjaOne candidate; no write was prepared."}]
+    if resumed_access:
+        q = resumed_access
     emit("Checking whether this question can be answered directly.", "understanding")
     if _is_delete_request(q):
         refusal = (
@@ -764,6 +806,23 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
         emit("Checking supported direct workflows.", "routing")
     write_result = core.recipe_add_device_access(q)
     if write_result:
+        if "Multiple NinjaOne people records matched" in str(write_result):
+            candidates = list(dict.fromkeys(re.findall(
+                r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", str(write_result), re.I
+            )))
+            device_match = re.search(
+                r"\\bdevice\\s+access\\s+([A-Za-z0-9][A-Za-z0-9._-]*)", q, re.I
+            ) or re.search(
+                r"\\baccess\\s+([A-Za-z0-9][A-Za-z0-9._-]*)\\s+to\\b", q, re.I
+            )
+            if candidates and device_match:
+                _pending_access_clarifications[session_id] = {
+                    "original_request": q,
+                    "device": device_match.group(1),
+                    "candidates": {email: True for email in candidates},
+                    "specialists": ["people", "access", "inventory"],
+                    "created_at": time.time(),
+                }
         try:
             prepared = json.loads(write_result)
         except (TypeError, ValueError):
@@ -842,7 +901,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                     [tc[0], tc[1]], sort_keys=True, default=str
                 ).encode("utf-8")).hexdigest()
                 tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
-                if tool_fingerprints[fingerprint] > 2:
+                if tool_fingerprints[fingerprint] > 1:
                     out = core.err("Repeated identical tool call blocked by loop protection. Use the previous result or change the query.")
                     record_activity({"kind": "policy", "stage": "loop_guard",
                                      "message": f"Blocked repeated identical call to {tc[0]}."})
@@ -852,7 +911,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 result_event = {"kind": "result", "tool": tc[0], "result": out[:2500]}
                 result_ok = _native_tool_result_succeeded(tc[0], out)
                 if result_ok is True:
-                    ui_evidence = extract_ui_evidence(tc[0], out)
+                    ui_evidence = _ui_evidence_for_tool(tc[0], out)
                     if ui_evidence:
                         result_event["_ui_evidence"] = ui_evidence
                 if result_ok is not None:
@@ -973,7 +1032,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 [tc.function.name, args], sort_keys=True, default=str
             ).encode("utf-8")).hexdigest()
             tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
-            if tool_fingerprints[fingerprint] > 2:
+            if tool_fingerprints[fingerprint] > 1:
                 out = core.err("Repeated identical tool call blocked by loop protection. Use the previous result or change the query.")
                 record_activity({"kind": "policy", "stage": "loop_guard",
                                  "message": f"Blocked repeated identical call to {tc.function.name}."})
@@ -988,7 +1047,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             result_event = {"kind": "result", "tool": tc.function.name, "result": out[:2500]}
             result_ok = _native_tool_result_succeeded(tc.function.name, out)
             if result_ok is True:
-                ui_evidence = extract_ui_evidence(tc.function.name, out)
+                ui_evidence = _ui_evidence_for_tool(tc.function.name, out)
                 if ui_evidence:
                     result_event["_ui_evidence"] = ui_evidence
             if result_ok is not None:
@@ -1143,4 +1202,5 @@ def record_action_result(session_id, result):
 
 def clear_session(session_id):
     _sessions.pop(session_id, None)
+    _pending_access_clarifications.pop(session_id, None)
     core.clear_pending_session(session_id)
