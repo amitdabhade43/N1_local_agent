@@ -1889,7 +1889,7 @@ async def agui_run(req: AgUiRunRequest):
     thread_id = req.thread_id or session_id
     run_id = req.run_id or str(uuid.uuid4())
     provider = (req.provider or "foundry").lower()
-    message_id, activity_message_id = str(uuid.uuid4()), str(uuid.uuid4())
+    message_id = str(uuid.uuid4())
     tool_calls_by_name: dict[str, list[str]] = {}
 
     async def event_stream():
@@ -1912,7 +1912,7 @@ async def agui_run(req: AgUiRunRequest):
                     "specialists": _agui_safe_value(plan.get("specialist_team") or []),
                     "note": "Selected specialists contribute coordinated guidance to the shared Native run; they are not falsely represented as separately executed subagents.",
                 }))
-                publish(agui_runtime.activity(activity_message_id, "NINJAONE_PLAN", safe_item))
+                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_PLAN", safe_item))
             elif kind == "generative_ui":
                 component = item.get("component")
                 if isinstance(component, dict):
