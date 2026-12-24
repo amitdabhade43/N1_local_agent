@@ -143,7 +143,7 @@ def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dic
         component = "patch_status"
     elif any(term in text for term in ("health", "online", "offline", "device status")):
         component = "health_dashboard" if keys.intersection({"status", "health", "overallstatus", "devicehealth", "state"}) else "device_table"
-    elif "access" in text and any(term in text for term in ("user", "person", "end user", "accessible")):
+    elif "access" in text and any(term in text for term in ("user access", "access matrix", "permissions matrix")):
         component = "user_access_matrix"
     elif any(term in text for term in ("device", "computer", "endpoint", "workstation")) or keys.intersection({"systemname", "dnsname", "devicename"}):
         component = "device_detail" if len(records) == 1 and any(term in text for term in ("detail", "details", "information", "info")) else "device_table"
