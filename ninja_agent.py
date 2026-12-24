@@ -2666,10 +2666,12 @@ def recipe_person_device_access(q):
     # more than one "of". Searching from the left captures "accessible devices
     # of Rene" first and incorrectly rejects the whole request. Prefer the last
     # valid person phrase, while still supporting "access for user Rene".
+    # Use a zero-width lookahead so overlapping "of/for" phrases are
+    # considered independently (the preceding description can contain "of").
     name_pattern = (
-        r"\b(?:of|for|does|has)\s+(?:the\s+)?"
+        r"(?=\b(?:of|for|does|has)\s+(?:the\s+)?"
         r"(?:user\s+|technician\s+|person\s+)?"
-        r"([a-z][a-z .'-]{2,})$"
+        r"([a-z][a-z .'-]{2,})$)"
     )
     rejected_name_terms = re.compile(
         r"\b(?:devices?|access|assigned|accessible|give|show|list)\b"
