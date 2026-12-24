@@ -179,8 +179,7 @@
     left.append(el("b","","↳ "+displayName),el("div","ninja-genui-desc",detail));
     row.append(left);
     row.append(el("span","ninja-genui-tag",event.type==="SUBAGENT_FINISHED"?"Completed":event.type==="SUBAGENT_ERROR"?"Failed":"Running"));
-    if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);}
-    wrap.append(row);
+    if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);else wrap.append(row);}else wrap.append(row);
   }
   const performanceEvents = [];
   function renderPerformance(parent, metric) {
