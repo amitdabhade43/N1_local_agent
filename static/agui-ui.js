@@ -75,7 +75,7 @@
     const titleBlock = el("div");
     titleBlock.append(el("div","ninja-genui-title",spec.title || "NinjaOne results"));
     if (spec.description) titleBlock.append(el("div","ninja-genui-desc",spec.description));
-    head.append(titleBlock,el("span","ninja-genui-tag","Generated from verified data"));
+    head.append(titleBlock,el("span","ninja-genui-tag",spec.completeness==="partial"?"Partial evidence":"Generated from verified data"));
     const body = el("div","ninja-genui-body");
     const metrics = spec.metrics || {};
     const metricGrid = el("div","ninja-genui-metrics");
