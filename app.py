@@ -26,11 +26,12 @@ from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 from langchain_mcp_adapters.client import MultiServerMCPClient
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 load_dotenv()
 import n1_security
 import ninja_native  # after load_dotenv so NINJA_* settings from .env are visible
+import agui_runtime
 from foundry_discovery import discover_foundry, is_vision_model
 
 # -----------------------------------------------------------------------------
@@ -135,6 +136,24 @@ class ChatRequest(BaseModel):
     provider: str = "foundry"
     model: str
     message: str
+
+
+class AgUiRunRequest(BaseModel):
+    """AG-UI RunAgentInput-compatible envelope with local provider selectors."""
+    thread_id: str | None = Field(default=None, alias="threadId")
+    run_id: str | None = Field(default=None, alias="runId")
+    session_id: str | None = None
+    provider: str = "foundry"
+    model: str | None = None
+    message: str | None = None
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    state: dict[str, Any] = Field(default_factory=dict)
+    tools: list[dict[str, Any]] = Field(default_factory=list)
+    context: list[dict[str, Any]] = Field(default_factory=list)
+    forwarded_props: dict[str, Any] | None = Field(default=None, alias="forwardedProps")
+
+    class Config:
+        allow_population_by_field_name = True
 
 
 class ActionApprovalRequest(BaseModel):
@@ -1804,6 +1823,213 @@ async def chat_stream(req: ChatRequest):
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+
+def _agui_extract_user_text(req: AgUiRunRequest) -> str:
+    """Accept standard AG-UI messages or the legacy message field."""
+    if isinstance(req.message, str) and req.message.strip():
+        return req.message.strip()
+    for item in reversed(req.messages or []):
+        if not isinstance(item, dict) or item.get("role") != "user":
+            continue
+        content = item.get("content", "")
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts = [str(part.get("text", "")) for part in content
+                     if isinstance(part, dict) and part.get("type") in {"text", "input_text"}]
+            return "\n".join(part for part in parts if part).strip()
+    return ""
+
+
+def _agui_safe_value(value: Any, depth: int = 0) -> Any:
+    """Bound and redact event payloads before they cross the browser boundary."""
+    if depth > 5:
+        return "[nested value omitted]"
+    secret_terms = ("password", "secret", "token", "credential", "authorization", "cookie", "api_key")
+    if isinstance(value, dict):
+        clean = {}
+        for key, item in list(value.items())[:80]:
+            clean[str(key)] = ("[redacted]" if any(term in str(key).casefold() for term in secret_terms)
+                               else _agui_safe_value(item, depth + 1))
+        return clean
+    if isinstance(value, (list, tuple)):
+        return [_agui_safe_value(item, depth + 1) for item in value[:100]]
+    if isinstance(value, str):
+        return value[:4000]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:1000]
+
+
+@app.post("/api/ag-ui/run")
+async def agui_run(req: AgUiRunRequest):
+    """Serve the existing Native/MCP agent through the AG-UI 1.0 SSE protocol."""
+    message = _agui_extract_user_text(req)
+    if not message:
+        raise HTTPException(status_code=422, detail="AG-UI input must contain a user message.")
+    session_id = req.session_id or req.thread_id or str(uuid.uuid4())
+    thread_id = req.thread_id or session_id
+    run_id = req.run_id or str(uuid.uuid4())
+    provider = (req.provider or "foundry").lower()
+    message_id, activity_message_id = str(uuid.uuid4()), str(uuid.uuid4())
+    tool_calls_by_name: dict[str, list[str]] = {}
+
+    async def event_stream():
+        queue: asyncio.Queue = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def publish(event_obj):
+            loop.call_soon_threadsafe(queue.put_nowait, event_obj)
+
+        def emit_activity(item: dict[str, Any]):
+            if not isinstance(item, dict):
+                return
+            kind = item.get("kind", "activity")
+            safe_item = _agui_safe_value(item)
+            if kind == "execution_plan":
+                plan = item.get("plan") if isinstance(item.get("plan"), dict) else {}
+                publish(agui_runtime.custom("ninja.specialist_team", {
+                    "orchestrator": {"name": "Native orchestrator", "status": "active"},
+                    "execution_mode": "shared_native_orchestrator",
+                    "specialists": _agui_safe_value(plan.get("specialist_team") or []),
+                    "note": "Selected specialists contribute coordinated guidance to the shared Native run; they are not falsely represented as separately executed subagents.",
+                }))
+                publish(agui_runtime.activity(activity_message_id, "NINJAONE_PLAN", safe_item))
+            elif kind == "generative_ui":
+                component = item.get("component")
+                if isinstance(component, dict):
+                    publish(agui_runtime.custom("ninja.generative_ui", _agui_safe_value(component)))
+            elif kind == "approval_required":
+                publish(agui_runtime.custom("ninja.approval", _agui_safe_value(item.get("action") or {})))
+                publish(agui_runtime.activity(activity_message_id, "NINJAONE_APPROVAL", {
+                    "status": "awaiting_user_approval",
+                    "message": "A change is prepared but has not been executed.",
+                }))
+            elif kind == "call":
+                tool_name = str(item.get("tool") or "ninjaone_tool")
+                tool_id = str(uuid.uuid4())
+                tool_calls_by_name.setdefault(tool_name, []).append(tool_id)
+                publish(agui_runtime.event("TOOL_CALL_START", tool_call_id=tool_id,
+                                           tool_call_name=tool_name, parent_message_id=message_id))
+                args = json.dumps(_agui_safe_value(item.get("arguments") or {}), ensure_ascii=False)
+                publish(agui_runtime.event("TOOL_CALL_ARGS", tool_call_id=tool_id, delta=args or "{}"))
+                publish(agui_runtime.event("TOOL_CALL_END", tool_call_id=tool_id))
+                publish(agui_runtime.activity(activity_message_id, "NINJAONE_TOOL", {
+                    "status": "started", "tool": tool_name,
+                    "arguments": _agui_safe_value(item.get("arguments") or {}),
+                }))
+            elif kind == "result":
+                tool_name = str(item.get("tool") or "ninjaone_tool")
+                ids = tool_calls_by_name.get(tool_name) or []
+                if ids:
+                    publish(agui_runtime.event(
+                        "TOOL_CALL_RESULT", message_id=message_id, tool_call_id=ids.pop(0),
+                        content=str(item.get("result") or "")[:4000], role="tool",
+                    ))
+                publish(agui_runtime.activity(activity_message_id, "NINJAONE_TOOL_RESULT", {
+                    "status": "verified" if item.get("success") is True else "completed",
+                    "tool": tool_name, "verified": item.get("success") is True,
+                    "result_preview": str(item.get("result") or "")[:1200],
+                }))
+            elif kind in {"task_started", "task_completed", "task_failed"} and item.get("stage") == "subagent":
+                task_id = str(item.get("task_id") or uuid.uuid4())
+                name = str(item.get("message") or "Specialist")
+                if kind == "task_started":
+                    publish(agui_runtime.event("SUBAGENT_STARTED", subagent_run_id=task_id,
+                                               name=name, description="Bounded specialist task"))
+                elif kind == "task_completed":
+                    publish(agui_runtime.event("SUBAGENT_FINISHED", subagent_run_id=task_id,
+                                               result=_agui_safe_value(item.get("result"))))
+                else:
+                    publish(agui_runtime.event("SUBAGENT_ERROR", subagent_run_id=task_id,
+                                               message=str(item.get("error") or "Specialist task failed")[:500]))
+            else:
+                publish(agui_runtime.activity(activity_message_id, "NINJAONE_ACTIVITY", safe_item))
+
+        def progress_callback(item: dict[str, Any]):
+            if not isinstance(item, dict):
+                return
+            activity_item = item.get("activity_event")
+            if isinstance(activity_item, dict):
+                emit_activity(activity_item)
+            else:
+                publish(agui_runtime.activity(activity_message_id, "NINJAONE_PROGRESS", {
+                    "stage": str(item.get("stage") or "working"),
+                    "message": str(item.get("message") or "Agent is working")[:500],
+                }))
+                if item.get("kind") in {"task_started", "task_completed", "task_failed"}:
+                    emit_activity(item)
+
+        async def execute():
+            try:
+                publish(agui_runtime.event("RUN_STARTED", thread_id=thread_id, run_id=run_id))
+                publish(agui_runtime.event("STEP_STARTED", step_name="request_routing"))
+                publish(agui_runtime.event("STATE_SNAPSHOT", snapshot={
+                    "sessionId": session_id, "runId": run_id, "status": "running",
+                    "backend": os.getenv("AGENT_BACKEND", "mcp").lower(),
+                    "specialists": [], "generativeComponents": [],
+                }))
+                direct_result = await try_direct_backend_request(session_id, message)
+                if direct_result is not None:
+                    answer, activity_items = direct_result
+                    for item in activity_items or []:
+                        emit_activity(item)
+                    chosen_model = req.model or "direct"
+                else:
+                    chosen_model = req.model
+                    if not chosen_model:
+                        catalog = await asyncio.to_thread(provider_catalog)
+                        models = (catalog.get("providers", {}).get(provider) or {}).get("models") or []
+                        if not models:
+                            raise HTTPException(status_code=503, detail=f"No models are available for provider '{provider}'.")
+                        chosen_model = models[0].get("id")
+                    model_id, base_url, api_key = await asyncio.to_thread(
+                        resolve_model_provider, provider, chosen_model
+                    )
+                    answer, _activity_items = await run_agent(
+                        session_id, model_id, message, base_url,
+                        progress_callback=progress_callback, api_key=api_key,
+                        fast_path_checked=os.getenv("AGENT_BACKEND", "mcp").lower() == "native",
+                    )
+                publish(agui_runtime.event("STEP_FINISHED", step_name="request_routing"))
+                publish(agui_runtime.event("TEXT_MESSAGE_START", message_id=message_id, role="assistant"))
+                if answer:
+                    publish(agui_runtime.event("TEXT_MESSAGE_CONTENT", message_id=message_id, delta=str(answer)))
+                publish(agui_runtime.event("TEXT_MESSAGE_END", message_id=message_id))
+                publish(agui_runtime.event("STATE_SNAPSHOT", snapshot={
+                    "sessionId": session_id, "runId": run_id, "status": "completed",
+                    "backend": os.getenv("AGENT_BACKEND", "mcp").lower(),
+                    "provider": provider, "model": chosen_model,
+                }))
+                publish(agui_runtime.event("RUN_FINISHED", thread_id=thread_id, run_id=run_id,
+                    result={"session_id": session_id, "answer": answer,
+                            "provider": provider, "model": chosen_model}))
+            except HTTPException as exc:
+                publish(agui_runtime.event("RUN_ERROR", message=str(exc.detail), code=str(exc.status_code)))
+            except Exception as exc:
+                _logger.exception("agui_run_failed run_id=%s", run_id)
+                publish(agui_runtime.event("RUN_ERROR", message=f"{type(exc).__name__}: {exc}", code="AGENT_ERROR"))
+            finally:
+                publish(None)
+
+        task = asyncio.create_task(execute())
+        try:
+            while True:
+                event_obj = await queue.get()
+                if event_obj is None:
+                    break
+                yield agui_runtime.encode(event_obj)
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    return StreamingResponse(
+        event_stream(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
