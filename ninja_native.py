@@ -1003,20 +1003,19 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
         and isinstance(item.get("_ui_evidence"), dict)
     ]
     has_approval_request = any(item.get("kind") == "approval_required" for item in activity)
+    from generative_ui import choose_ui_presentation
+    presentation = choose_ui_presentation(q, ui_evidence)
     if (
-        not has_ui_component
+        presentation
+        and not has_ui_component
         and not has_approval_request
         and not _is_mutation_request(q)
-        and ui_evidence
     ):
-        from generative_ui import choose_ui_presentation
-        presentation = choose_ui_presentation(q, ui_evidence)
-        if presentation:
-            component = build_ui_spec(presentation, ui_evidence)
-            if component:
-                record_activity({"kind": "generative_ui", "component": component})
-                if not answer or answer.startswith("I couldn't finish within the step limit"):
-                    answer = f"Displayed {component['metrics']['records']} verified NinjaOne records."
+        component = build_ui_spec(presentation, ui_evidence)
+        if component:
+            record_activity({"kind": "generative_ui", "component": component})
+            if not answer or answer.startswith("I couldn't finish within the step limit"):
+                answer = f"Displayed {component['metrics']['records']} verified NinjaOne records."
     # Private evidence is used only to bind the generative component. It is not
     # returned in ordinary activity payloads or exposed as a second data channel.
     for item in activity:
