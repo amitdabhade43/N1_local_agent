@@ -112,7 +112,7 @@ The server ignores model-supplied row data and binds the component only to succe
 
 ### Multi-specialist and subagent views
 
-The UI displays the selected specialist team and labels it accurately as coordinated guidance within the shared Native orchestrator. It does not pretend that selected roles are independent subagents. When the runtime actually starts child tasks, their lifecycle is forwarded as AG-UI `SUBAGENT_STARTED`, `SUBAGENT_FINISHED` or `SUBAGENT_ERROR` events. The current specialist router still injects combined guidance; separate parallel specialist execution remains bounded and read-only and is not automatically enabled for every request.
+The UI displays the selected specialist team and the lifecycle of real delegated child tasks. For a cross-resource request that produces exactly two independent, documented read-only GET calls and routes to at least two domain-matched specialists, the Native orchestrator delegates those calls through `SubagentManager.run_many`. Each child runs the already-generated API operation; it does not make another LLM call. Fan-out is capped at two for this path, mutation specialists are rejected, and all writes remain in the foreground approval workflow. Other requests use the normal bounded read path. Actual child lifecycle is forwarded as AG-UI `SUBAGENT_STARTED`, `SUBAGENT_FINISHED` or `SUBAGENT_ERROR` events.
 
 ### Security and compatibility
 
