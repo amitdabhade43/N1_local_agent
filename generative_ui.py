@@ -84,12 +84,8 @@ def _find_rows(value: Any, depth: int = 0) -> list[dict[str, Any]]:
             if found:
                 return found
     if isinstance(value, dict):
-        for key in ("rows", "data", "items", "results", "records", "matches",
-                    "devices", "activities", "users", "patches"):
-            if key in value:
-                found = _find_rows(value[key], depth + 1)
-                if found:
-                    return found
+        # API and MCP schemas differ. Discover record collections structurally
+        # instead of relying on resource-specific response property names.
         for key, item in value.items():
             if not _is_sensitive(key) and isinstance(item, (dict, list)):
                 found = _find_rows(item, depth + 1)
