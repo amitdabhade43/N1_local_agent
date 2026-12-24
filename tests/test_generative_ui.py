@@ -147,6 +147,22 @@ def test_ui_selection_uses_generic_schema_without_resource_specific_fields():
 
 def test_ui_evidence_accepts_arbitrary_mcp_tool_name():
     raw = json.dumps({"data": [{"key": "value"}]})
-    evidence = extract_ui_evidence("mcp__custom__read", raw)
+    evidence = extract_ui_evidence("mcp__custom__read", raw, result_kind="records")
     assert evidence is not None
     assert evidence["records"] == [{"key": "value"}]
+
+
+def test_ui_evidence_rejects_schema_documentation_even_when_it_contains_rows():
+    raw = json.dumps({"fields": [
+        {"name": "id", "in": "path", "required": True, "description": "End user identifier"},
+        {"name": "uid", "in": "query", "required": False, "description": "User ID"},
+    ]})
+    assert extract_ui_evidence("mcp__custom__inspect", raw, result_kind="schema") is None
+    assert extract_ui_evidence("mcp__custom__inspect", raw) is None
+
+
+def test_ui_evidence_accepts_generic_records_only_with_declared_provenance():
+    raw = json.dumps({"payload": {"items": [{"recordKey": "R-1", "state": "active"}]}})
+    evidence = extract_ui_evidence("mcp__custom__list", raw, result_kind="records")
+    assert evidence is not None
+    assert evidence["records"] == [{"recordKey": "R-1", "state": "active"}]
