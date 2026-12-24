@@ -251,62 +251,16 @@ def test_person_first_device_access_rejects_non_object_write_validator_response(
     assert "No change was prepared" in answer
 
 
-def test_accessible_device_list_phrase_resolves_person_through_native_preflight(monkeypatch):
-    user = {
-        "id": 31,
-        "firstName": "Rene",
-        "lastName": "Piuk",
-        "email": "rene.piuk@example.com",
-        "accessibleDeviceIds": [101, 102],
-        "assignedDeviceIds": [103],
-        "match": 1.0,
-    }
-    devices = ninja_agent.FetchRows([
-        {"id": 101, "systemName": "RENE-LAPTOP-01", "dnsName": "rene-laptop-01.hoerbiger.com"},
-        {"id": 102, "systemName": "RENE-DESKTOP-02", "dnsName": "rene-desktop-02.hoerbiger.com"},
-        {"id": 103, "systemName": "RENE-ASSIGNED-ONLY", "dnsName": "rene-assigned-only.hoerbiger.com"},
-    ])
-    device_operation = {
-        "id": "getDevices",
-        "method": "GET",
-        "path": "/v2/devices",
-    }
-    resolve_calls = []
-    fetch_calls = []
-
-    def fake_resolve(arguments):
-        resolve_calls.append(arguments)
-        assert arguments == {"kind": "end_user", "name": "rene"}
-        return json.dumps({"matches": [user], "total_matches": 1})
-
-    def fake_fetch(operation, path, query):
-        fetch_calls.append((operation, path, query))
-        return devices
-
-    monkeypatch.setattr(ninja_agent, "t_resolve", fake_resolve)
-    monkeypatch.setattr(
-        ninja_agent, "op_by_path",
-        lambda path: device_operation if path == "/v2/devices" else None,
-    )
-    monkeypatch.setattr(ninja_agent, "fetch", fake_fetch)
+def test_accessible_device_list_phrase_routes_to_verified_native_result_pipeline(monkeypatch):
     monkeypatch.setattr(ninja_native, "_ensure", lambda: None)
+    query = "List accessible records for an end user"
 
-    result = ninja_native._try_fast_path(
-        "session-access-list-regression",
-        "I want List of accessible devices of Rene",
-    )
+    result = ninja_native._try_fast_path("session-generic-result-routing", query)
 
-    assert result is not None
-    answer, activity = result
-    assert "Accessible devices (2)" in answer
-    assert "Device ID: 101 | Device Name: RENE-LAPTOP-01 | DNS Name: rene-laptop-01.hoerbiger.com" in answer
-    assert "Device ID: 102 | Device Name: RENE-DESKTOP-02 | DNS Name: rene-desktop-02.hoerbiger.com" in answer
-    assert "Assigned devices (1)" in answer
-    assert "Device ID: 103 | Device Name: RENE-ASSIGNED-ONLY | DNS Name: rene-assigned-only.hoerbiger.com" in answer
-    assert resolve_calls == [{"kind": "end_user", "name": "rene"}]
-    assert fetch_calls == [(device_operation, "/v2/devices", {})]
-    assert activity[0]["tool"] == "fast_path"
-
+    # Structured reads bypass the legacy text-only shortcut; the Native tool
+    # loop obtains verified records and selects the UI component.
+    assert result is None
+    assert ninja_native._prefer_generative_ui_request(query)
 
 def test_accessible_device_list_phrase_with_for_uses_the_person_tail(monkeypatch):
     user = {
