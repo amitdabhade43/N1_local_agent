@@ -52,6 +52,25 @@
       .ninja-genui th{background:var(--panel2);font-size:10px;color:var(--muted);font-weight:700}
       .ninja-genui tr:last-child td{border-bottom:0}
       .ninja-genui-foot{font-size:10px;color:var(--muted);padding:9px 12px;border-top:1px solid var(--line)}
+      .ninja-performance{margin-top:9px;border-radius:11px}
+      .ninja-performance .ninja-genui-head{padding:9px 12px;flex-direction:row;align-items:center}
+      .ninja-performance-title{font-size:12px;font-weight:700;letter-spacing:.01em}
+      .ninja-performance-total{font-size:11px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+      .ninja-performance-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:9px 10px}
+      .ninja-performance-stat{min-width:0;border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:var(--panel2)}
+      .ninja-performance-stat b{display:block;font-size:14px;line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .ninja-performance-stat span{display:block;margin-top:2px;font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .ninja-performance-more{border-top:1px solid var(--line);padding:0 10px 8px}
+      .ninja-performance-more>summary{cursor:pointer;list-style:none;padding:7px 1px 3px;font-size:10px;color:var(--muted)}
+      .ninja-performance-more>summary::-webkit-details-marker{display:none}
+      .ninja-performance-more>summary:after{content:"＋";float:right}
+      .ninja-performance-more[open]>summary:after{content:"−"}
+      .ninja-performance-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding-top:6px}
+      .ninja-performance-grid .ninja-genui-metric{padding:7px 8px;border-radius:8px;min-width:0}
+      .ninja-performance-grid .ninja-genui-metric b{font-size:13px;overflow-wrap:anywhere}
+      .ninja-performance-grid .ninja-genui-metric span{font-size:9px}
+      .ninja-performance-note{font-size:9px;color:var(--muted);padding:7px 1px 0}
+      @media(max-width:520px){.ninja-performance .ninja-genui-head{align-items:center;flex-direction:row}.ninja-performance-summary{gap:5px;padding:8px}.ninja-performance-stat{padding:6px}.ninja-performance-stat b{font-size:13px}}
       .ninja-team-grid{padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
       .ninja-agent-card{border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--panel2)}
       .ninja-agent-card b{font-size:12px;display:block}.ninja-agent-card span{font-size:10px;color:var(--muted);display:block;margin-top:4px}
@@ -193,15 +212,65 @@
   }
 
   function renderPerformance(parent, metric) {
-    style();performanceEvents.push(metric || {});
+    style();
+    performanceEvents.push(metric || {});
     let card=parent.querySelector(".ninja-performance");
-    if(!card){card=el("section","ninja-genui ninja-performance");card.append(el("div","ninja-genui-head","Execution performance"));card.append(el("div","ninja-genui-body"));parent.append(card);}
-    const body=card.querySelector(".ninja-genui-body");body.replaceChildren();
+    if(!card){
+      card=el("section","ninja-genui ninja-performance");
+      const head=el("div","ninja-genui-head");
+      head.append(el("span","ninja-performance-title","Execution performance"),el("span","ninja-performance-total","—"));
+      card.append(head,el("div","ninja-performance-body"));
+      parent.append(card);
+    }
     const totals={llmMs:0,apiMs:0,runMs:0,llmCalls:0,apiCalls:0,promptTokens:0,completionTokens:0,totalTokens:0,hasUsage:false};
-    performanceEvents.forEach(item=>{const stage=String(item.stage||"");const ms=Number(item.elapsed_ms||0);if(stage==="llm_inference"||stage==="llm_agent"){totals.llmMs+=ms;if(stage==="llm_inference")totals.llmCalls+=1;}if(stage==="ninjaone_tool"||stage==="mcp_openapi_read"){totals.apiMs+=ms;totals.apiCalls+=1;}if(stage==="run_total")totals.runMs=ms;if(stage==="llm_usage"&&Number.isFinite(Number(item.total_tokens))){totals.hasUsage=true;totals.promptTokens+=Number(item.prompt_tokens||0);totals.completionTokens+=Number(item.completion_tokens||0);totals.totalTokens+=Number(item.total_tokens||0);}});
-    const grid=el("div","ninja-genui-metrics");
-    grid.append(metricCard("LLM calls",totals.llmCalls),metricCard("LLM time",Math.round(totals.llmMs)+" ms"),metricCard("API time",Math.round(totals.apiMs)+" ms"),metricCard("API operations",totals.apiCalls),metricCard("Total duration",Math.round(totals.runMs)+" ms"),metricCard("Prompt tokens",totals.hasUsage?totals.promptTokens:"Not reported"),metricCard("Completion tokens",totals.hasUsage?totals.completionTokens:"Not reported"),metricCard("Total tokens",totals.hasUsage?totals.totalTokens:"Not reported"));
-    body.append(grid);
+    performanceEvents.forEach(item=>{
+      const stage=String(item.stage||"");
+      const ms=Number(item.elapsed_ms||0);
+      if(stage==="llm_inference"||stage==="llm_agent"){totals.llmMs+=ms;if(stage==="llm_inference")totals.llmCalls+=1;}
+      if(stage==="ninjaone_tool"||stage==="mcp_openapi_read"){totals.apiMs+=ms;totals.apiCalls+=1;}
+      if(stage==="run_total")totals.runMs=ms;
+      if(stage==="llm_usage"&&Number.isFinite(Number(item.total_tokens))){
+        totals.hasUsage=true;
+        totals.promptTokens+=Number(item.prompt_tokens||0);
+        totals.completionTokens+=Number(item.completion_tokens||0);
+        totals.totalTokens+=Number(item.total_tokens||0);
+      }
+    });
+    const duration=totals.runMs>0?(totals.runMs>=1000?(totals.runMs/1000).toFixed(1)+" s":Math.round(totals.runMs)+" ms"):"—";
+    card.querySelector(".ninja-performance-total").textContent=duration;
+    const body=card.querySelector(".ninja-performance-body");
+    body.replaceChildren();
+    const summary=el("div","ninja-performance-summary");
+    summary.append(
+      performanceStat(duration,"Total time"),
+      performanceStat(totals.apiCalls,"API calls"),
+      performanceStat(totals.llmCalls,"LLM calls")
+    );
+    const more=el("details","ninja-performance-more");
+    more.append(el("summary","","Detailed metrics"));
+    const grid=el("div","ninja-performance-grid");
+    grid.append(
+      metricCard("LLM time",Math.round(totals.llmMs)+" ms"),
+      metricCard("API time",Math.round(totals.apiMs)+" ms"),
+      metricCard("API operations",totals.apiCalls),
+      metricCard("LLM calls",totals.llmCalls)
+    );
+    if(totals.hasUsage){
+      grid.append(
+        metricCard("Prompt tokens",totals.promptTokens),
+        metricCard("Completion tokens",totals.completionTokens),
+        metricCard("Total tokens",totals.totalTokens)
+      );
+    }else{
+      grid.append(metricCard("Token usage","Not reported"));
+    }
+    more.append(grid);
+    body.append(summary,more);
+  }
+  function performanceStat(value,label){
+    const item=el("div","ninja-performance-stat");
+    item.append(el("b","",value),el("span","",label));
+    return item;
   }
   function reset(){subagentNames.clear();performanceEvents.length=0;}
   window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent,renderTask,renderPerformance,reset};
