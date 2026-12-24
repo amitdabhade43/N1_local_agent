@@ -56,3 +56,21 @@ def test_ui_spec_caps_records_and_columns():
     )
     assert len(spec["records"]) == 50
     assert len(spec["columns"]) == 8
+
+
+
+def test_ui_spec_sends_only_selected_columns_to_frontend():
+    spec = build_ui_spec(
+        {"component": "generic_table", "title": "Minimized", "columns": ["name"]},
+        [{"source_tool": "call_api", "records": [{"name": "NODE-1", "email": "person@example.com", "id": 1}]}],
+    )
+    assert spec["records"] == [{"name": "NODE-1"}]
+
+
+def test_ui_spec_marks_partial_evidence():
+    spec = build_ui_spec(
+        {"component": "device_table", "title": "Partial"},
+        [{"source_tool": "call_api", "verification_status": "partial",
+          "records": [{"systemName": "NODE-1", "status": "ONLINE"}]}],
+    )
+    assert spec["completeness"] == "partial"
