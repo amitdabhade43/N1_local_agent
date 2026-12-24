@@ -64,9 +64,17 @@ def _prefer_generative_ui_request(content):
 
 
 def _native_tool_result_succeeded(tool_name, output):
-    """Use the shared verifier for live-data tool envelopes."""
+    """Verify only tools declared to return live records; schema tools are not tenant data."""
+    definition = core.NINJA_TOOL_REGISTRY.get(tool_name)
+    if getattr(definition, "result_kind", "unknown") != "records":
+        return None
     verification = core.verify_tool_result(tool_name, output)
-    return verification.get("status") in {"verified", "partial"}
+    status = verification.get("status")
+    if status in {"verified", "partial"}:
+        return True
+    if status in {"failed", "error", "rejected"}:
+        return False
+    return None
 
 
 def _ui_evidence_for_tool(tool_name, output):
