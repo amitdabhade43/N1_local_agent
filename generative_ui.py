@@ -100,8 +100,6 @@ def _find_rows(value: Any, depth: int = 0) -> list[dict[str, Any]]:
 
 def extract_ui_evidence(tool_name: str, raw_result: str) -> dict[str, Any] | None:
     """Extract bounded display rows from a verified read-tool response."""
-    if tool_name not in {"call_api", "resolve_entity"}:
-        return None
     try:
         payload = json.loads(raw_result)
     except (TypeError, ValueError):
@@ -138,45 +136,31 @@ def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dic
 
     text = re.sub(r"\s+", " ", str(question or "").casefold())
     keys = {str(key).casefold() for row in records for key in row}
-    if any(term in text for term in ("activity", "audit", "history", "deleted", "timeline")):
+    # Infer a presentation from generic record structure, not resource names.
+    normalized_keys = {re.sub(r"[^a-z0-9]", "", key.casefold()) for key in keys}
+    has_time = any(any(token in key for token in ("timestamp", "datetime", "createdat", "updatedat", "eventtime")) for key in normalized_keys)
+    has_event = any(any(token in key for token in ("event", "activity", "action")) for key in normalized_keys)
+    has_status = bool(normalized_keys.intersection({"status", "state", "health", "result", "severity"}))
+    detail_intent = any(term in text for term in ("detail", "details", "information", "inspect"))
+    if has_time and has_event:
         component = "activity_timeline"
-    elif any(term in text for term in ("patch", "update compliance", "patch status")) or "patchstatus" in keys:
-        component = "patch_status"
-    elif any(term in text for term in ("health", "online", "offline", "device status")):
-        component = "health_dashboard" if keys.intersection({"status", "health", "overallstatus", "devicehealth", "state"}) else "device_table"
-    elif "access" in text and any(term in text for term in ("user access", "access matrix", "permissions matrix")):
-        component = "user_access_matrix"
-    elif any(term in text for term in ("device", "computer", "endpoint", "workstation")) or keys.intersection({"systemname", "dnsname", "devicename"}):
-        component = "device_detail" if len(records) == 1 and any(term in text for term in ("detail", "details", "information", "info")) else "device_table"
-    elif len(records) == 1 and any(term in text for term in ("detail", "details", "information", "info")):
+    elif len(records) == 1 and detail_intent:
         component = "device_detail"
+    elif has_status and len(records) > 1:
+        component = "health_dashboard"
     else:
         component = "generic_table"
 
-    title = "NinjaOne results"
-    if any(term in text for term in ("device", "computer", "endpoint")):
-        title = "Device results"
-    elif any(term in text for term in ("user", "person")):
-        title = "User results"
-    elif any(term in text for term in ("activity", "audit", "history", "deleted")):
-        title = "Activity and audit results"
-    elif "ticket" in text:
-        title = "Ticket results"
-
-    preferred_columns = {
-        "device_table": ("id", "deviceId", "systemName", "displayName", "dnsName", "status", "organizationName"),
-        "activity_timeline": ("activityTime", "timestamp", "activityType", "type", "message", "userName", "actor"),
-        "user_access_matrix": ("id", "name", "email", "accessibleDeviceIds", "assignedDeviceIds"),
-        "patch_status": ("id", "systemName", "status", "patchStatus", "missingPatches"),
-    }.get(component, ())
-    available = {str(key) for row in records for key in row}
-    columns = [key for key in preferred_columns if key in available][:8]
-    if not columns:
-        columns = list(dict.fromkeys(str(key) for row in records for key in row))[:6]
+    title = "Results"
+    if has_time and has_event:
+        title = "Event history"
+    elif len(records) == 1 and detail_intent:
+        title = "Record details"
+    columns = list(dict.fromkeys(str(key) for row in records for key in row))[:8]
     return {
         "component": component,
         "title": title,
-        "description": "Automatically selected from the request and verified NinjaOne data.",
+        "description": "Automatically selected from the request and verified tool data.",
         "columns": columns,
     }
 
