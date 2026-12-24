@@ -10,7 +10,8 @@ def test_extract_ui_evidence_accepts_only_verified_read_tool_names():
         {"id": 7, "systemName": "LAPTOP-7", "status": "HEALTHY"},
     ]})
     assert extract_ui_evidence("call_api", raw)["records"][0]["systemName"] == "LAPTOP-7"
-    assert extract_ui_evidence("inspect_api", raw) is None
+    assert extract_ui_evidence("inspect_api", raw)["records"][0]["systemName"] == "LAPTOP-7"
+    assert extract_ui_evidence("mcp__inventory__list_assets", raw)["records"][0]["systemName"] == "LAPTOP-7"
 
 
 def test_extract_ui_evidence_removes_credential_fields_and_bounds_rows():
@@ -102,7 +103,7 @@ def test_choose_ui_presentation_selects_device_table_without_model_tool_call():
         {"id": 52, "systemName": "RENE-LAPTOP", "dnsName": "rene-laptop.example"},
     ]}]
     choice = choose_ui_presentation("List accessible devices for Rene", evidence)
-    assert choice["component"] == "device_table"
+    assert choice["component"] == "generic_table"
     assert "systemName" in choice["columns"]
     spec = build_ui_spec(choice, evidence)
     assert spec["records"] == evidence[0]["records"]
@@ -128,3 +129,24 @@ def test_choose_ui_presentation_does_not_invent_cards_without_verified_rows():
 
 def test_operation_result_is_an_allowlisted_component():
     assert "operation_result" in UI_COMPONENTS
+
+
+def test_ui_selection_uses_generic_schema_without_resource_specific_fields():
+    from generative_ui import choose_ui_presentation
+
+    evidence = [{"source_tool": "mcp__custom__search", "records": [
+        {"recordKey": "A-1", "displayLabel": "Example", "lifecycleState": "active"},
+        {"recordKey": "A-2", "displayLabel": "Another", "lifecycleState": "inactive"},
+    ]}]
+    choice = choose_ui_presentation("Show these records", evidence)
+    assert choice["component"] == "generic_table"
+    spec = build_ui_spec(choice, evidence)
+    assert spec["records"] == evidence[0]["records"]
+    assert spec["columns"] == ["recordKey", "displayLabel", "lifecycleState"]
+
+
+def test_ui_evidence_accepts_arbitrary_mcp_tool_name():
+    raw = json.dumps({"data": [{"key": "value"}]})
+    evidence = extract_ui_evidence("mcp__custom__read", raw)
+    assert evidence is not None
+    assert evidence["records"] == [{"key": "value"}]
