@@ -1955,9 +1955,20 @@ async def agui_run(req: AgUiRunRequest):
                 task_id = str(item.get("task_id") or uuid.uuid4())
                 name = str(item.get("message") or "Specialist")
                 name = re.sub(r"\s+(?:started|completed|failed)$", "", name, flags=re.I)
+                task_payload = {
+                    "task_id": task_id,
+                    "parent_task_id": item.get("parent_task_id"),
+                    "name": name,
+                    "status": {"task_started": "running", "task_completed": "completed", "task_failed": "failed"}.get(kind, "unknown"),
+                    "description": _agui_safe_text(item.get("prompt") or "Bounded specialist task", 400),
+                    "dependencies": _agui_safe_value(item.get("dependencies") or []),
+                    "result": _agui_safe_text(item.get("result_summary") or item.get("result"), 800),
+                    "error": _agui_safe_text(item.get("error"), 500),
+                }
+                publish(agui_runtime.custom("ninja.subagent_task", task_payload))
                 if kind == "task_started":
                     publish(agui_runtime.event("SUBAGENT_STARTED", subagent_run_id=task_id,
-                                               name=name, description="Bounded specialist task"))
+                                               name=name, description=task_payload["description"]))
                 elif kind == "task_completed":
                     publish(agui_runtime.event("SUBAGENT_FINISHED", subagent_run_id=task_id,
                                                result=_agui_safe_text(item.get("result") or item.get("result_summary"), 800)))
