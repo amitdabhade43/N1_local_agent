@@ -737,6 +737,8 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 if result_ok is not None:
                     result_event["success"] = result_ok
                     result_event["verification"] = core.verify_tool_result(tc[0], out)
+                    if isinstance(result_event.get("_ui_evidence"), dict):
+                        result_event["_ui_evidence"]["verification_status"] = result_event["verification"].get("status")
                     record_activity({"kind": "verification", "tool": tc[0], **result_event["verification"]})
                 record_activity(result_event)
                 record_activity({"kind": "metric", "stage": "ninjaone_tool",
@@ -869,6 +871,8 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             if result_ok is not None:
                 result_event["success"] = result_ok
                 result_event["verification"] = core.verify_tool_result(tc.function.name, out)
+                if isinstance(result_event.get("_ui_evidence"), dict):
+                    result_event["_ui_evidence"]["verification_status"] = result_event["verification"].get("status")
                 record_activity({"kind": "verification", "tool": tc.function.name, **result_event["verification"]})
             record_activity(result_event)
             record_activity({"kind": "metric", "stage": "ninjaone_tool",
