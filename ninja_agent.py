@@ -2664,6 +2664,14 @@ def recipe_add_device_access(q):
         ", ".join(row_name(device) for _label, device in already_accessible) + "."
         if already_accessible else ""
     )
+    # Verified facts for the approval card (display only; the request body is unchanged).
+    prepared["context"] = {
+        "user": {"id": user_id, "name": row_name(user), "email": user.get("email")},
+        "add": [{"id": device_id, "name": row_name(device)} for device_id, _label, device in new_devices],
+        "skipped": [row_name(device) for _label, device in already_accessible],
+        "current_count": len(existing_ids),
+        "cross_org": user_org is not None and any(str(user_org) != org for org in device_orgs),
+    }
     prepared["summary"] = (
         f'Add device access for {row_name(user)} ({user.get("email", "no email")}) '
         f'to {len(add_ids)} device(s): {target_text}.{already_note}{org_note}'
