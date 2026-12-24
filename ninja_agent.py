@@ -697,9 +697,13 @@ def _validate_library_script_parameters(script, parameters, options, run_as):
             errors.append(f"Parameter '{key}' must have a scalar value.")
             continue
         rendered = str(value)
-        if any(char in rendered for char in ("\r", "\n", "\x00")):
-            errors.append(f"Parameter '{key}' contains a prohibited control character.")
+        if not re.fullmatch(r"[A-Za-z0-9._:/@+-]*", rendered):
+            errors.append(
+                f"Parameter '{key}' contains characters that cannot be safely encoded in NinjaOne's documented name=value parameter format. "
+                "Use a single-token value; values with spaces or shell metacharacters are not supported."
+            )
             continue
+        supplied[canonical] = rendered
         supplied[canonical] = rendered
 
     for variable in variables:
@@ -711,10 +715,7 @@ def _validate_library_script_parameters(script, parameters, options, run_as):
         if names and not any(name in supplied for name in names):
             errors.append(f"Required script variable '{names[0]}' has no supplied value or default.")
 
-    parameter_string = " ".join(
-        f"{key}={json.dumps(value, ensure_ascii=False) if any(ch.isspace() for ch in value) or any(ch in value for ch in ';&|<>') else value}"
-        for key, value in supplied.items()
-    )
+    parameter_string = " ".join(f"{key}={value}" for key, value in supplied.items())
 
     if run_as:
         credentials = options.get("credentials") or {}
@@ -830,7 +831,14 @@ def t_run_library_script(a):
         path = operation["path"].replace("{id}", quote(str(device_id), safe=""))
         approval_operation = dict(operation)
         approval_operation["summary"] = f"Run approved library script '{script.get('name') or script_id}' on device {device_id}"
-        return _prepare_mutation(approval_operation, path, {}, body, {})
+        prepared = json.loads(_prepare_mutation(approval_operation, path, {}, body, {}))
+        if prepared.get("approval_required"):
+            with _pending_lock:
+                pending = _pending_actions.get(prepared["action_id"])
+                if pending:
+                    pending["script_name"] = str(script.get("name") or script_id)
+                    pending["device_id"] = device_id
+        return json.dumps(prepared, default=str)
     except (TypeError, ValueError) as exc:
         return err(f"Library script request rejected: {exc}")
     except Exception as exc:
@@ -865,12 +873,24 @@ def t_verify_library_script_execution(a):
         for activity in activities:
             if not isinstance(activity, dict):
                 continue
-            searchable = " ".join(str(activity.get(key, "")) for key in (
-                "sourceName", "subject", "message", "type",
-            )).casefold()
+            name_fields = [
+                str(activity.get(key, "")).casefold()
+                for key in ("sourceName", "subject")
+            ]
+            searchable = " ".join(name_fields + [
+                str(activity.get("message", "")).casefold(),
+                str(activity.get("type", "")).casefold(),
+            ])
             if needle in searchable:
+                activity["_script_name_exact_match"] = needle in name_fields
                 matches.append(activity)
-        matches.sort(key=lambda item: float(item.get("activityTime") or 0), reverse=True)
+        matches.sort(
+            key=lambda item: (
+                bool(item.get("_script_name_exact_match")),
+                float(item.get("activityTime") or 0),
+            ),
+            reverse=True,
+        )
         if not matches:
             return json.dumps({
                 "device_id": device_id,
@@ -909,6 +929,7 @@ def t_verify_library_script_execution(a):
             "verified": verified,
             "latest_activity": {key: latest.get(key) for key in fields if key in latest},
             "matching_activity_count": len(matches),
+            "exact_script_name_match": bool(latest.get("_script_name_exact_match")),
             "note": "Verification is based on NinjaOne device activity fields. A missing match is inconclusive; a SUCCESS/FAILURE activity result is the strongest available completion evidence.",
         }, default=str)
     except (TypeError, ValueError) as exc:
@@ -1225,10 +1246,25 @@ def execute_pending_action(action_id, session_id):
             supplied_parameters = {}
             raw_parameters = str(body.get("parameters") or "")
             if raw_parameters:
-                # The preparation path already validates declared parameter names.
-                # Reject control characters again at the final execution boundary.
-                if any(char in raw_parameters for char in ("\r", "\n", "\x00")):
-                    return {"ok": False, "error": "Blocked script execution: parameters contain prohibited control characters."}
+                parsed_parameters = {}
+                for token_value in raw_parameters.split():
+                    if "=" not in token_value:
+                        return {"ok": False, "error": "Blocked script execution: malformed library parameter encoding."}
+                    key, value = token_value.split("=", 1)
+                    if key in parsed_parameters:
+                        return {"ok": False, "error": "Blocked script execution: duplicate library parameter."}
+                    parsed_parameters[key] = value
+                expected_parameters, parameter_errors = _validate_library_script_parameters(
+                    script, parsed_parameters, options, None
+                )
+                if parameter_errors or expected_parameters != raw_parameters:
+                    return {"ok": False, "error": "Blocked script execution: " + "; ".join(parameter_errors or ["parameter encoding changed after approval"])}
+            elif any(
+                isinstance(variable, dict) and variable.get("required") is True
+                and variable.get("defaultValue") in (None, "")
+                for variable in (script.get("scriptVariables") or [])
+            ):
+                return {"ok": False, "error": "Blocked script execution: a required script variable is missing."}
             if body.get("runAs"):
                 credentials = options.get("credentials") or {}
                 allowed_run_as = {str(value) for value in (credentials.get("roles") or [])}
@@ -1251,7 +1287,10 @@ def execute_pending_action(action_id, session_id):
         }
         if action.get("operation_id") == "runScriptOnDevice":
             response["execution_status"] = "submitted"
-            response["message"] = "NinjaOne accepted the script-run request. This confirms submission, not successful script completion; verify the device job/activity result separately."
+            response["script_name"] = action.get("script_name")
+            response["device_id"] = action.get("device_id")
+            response["submitted_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            response["message"] = "NinjaOne accepted the script-run request. This confirms submission, not successful script completion; use verify_library_script_execution with this script name, device ID, and submitted_at timestamp."
         return response
     except requests.HTTPError as exc:
         response = exc.response
