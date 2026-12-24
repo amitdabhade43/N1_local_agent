@@ -22,12 +22,18 @@ agents: automation
 ## Required workflow
 
 1. Resolve the requested device to an exact NinjaOne device ID.
-2. Use `list_automation_scripts` to find an active library script by name, description, or language. Do not request or expose script source.
+2. Use `list_automation_scripts` to discover scripts by name/description, language, operating system, architecture, or active status. The AutomationScript API response has no category field: do not invent categories or offer category filtering. The default limit is 100; inspect `total`, `returned`, and `truncated` so a partial result is not mistaken for the full catalog. Do not request or expose script source.
 3. Use `get_device_scripting_options` for the exact device. Confirm the selected custom script ID is present with type `SCRIPT`; check language and architecture compatibility.
 4. Read the script's declared parameters and variables. Validate required values and any dropdown options. Do not invent parameter values or run-as credentials.
 5. Use `run_library_script` to prepare the exact request. The tool validates the library entry, device compatibility, parameter names, and run-as option, then creates an approval card. Wait for explicit approval.
 6. After approval, describe the API response as **submitted**, not completed.
 7. Use `verify_library_script_execution` with the exact device ID, script name, and `submitted_at` timestamp returned by the approval result. Report success only when a matching NinjaOne activity has `activityResult=SUCCESS`. Report failure only when a matching activity has `activityResult=FAILURE`. Treat missing, ambiguous, or incomplete activity evidence as unverified.
+
+## Discovery metadata
+
+- Use only fields present in the API response: `id`, `name`, `description`, `active`, `language`, `architecture`, `operatingSystems`, `scriptParameters`, `scriptVariables`, and `createdOn` when returned.
+- Do not expect `category` or `uncategorized`; neither is part of the AutomationScript response schema.
+- Device scripting options are a separate response. Present only fields actually returned there; do not treat a device-option field as an AutomationScript category.
 
 ## Response rules
 
