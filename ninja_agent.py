@@ -2758,7 +2758,8 @@ def recipe_person_device_access(q):
             name_value = row_name(row) if row else "device details unavailable"
             dns_value = str(row.get("dnsName") or "not available") if row else "not available"
             lines.append(
-                f"{index}. {name_value} (ID {device_id}) | Device ID: {device_id} | DNS Name: {dns_value}"
+                f"{index}. {name_value} (ID {device_id}) | Device Name: {name_value} | "
+                f"Device ID: {device_id} | DNS Name: {dns_value}"
             )
         sections = []
         for offset in range(0, len(lines), 20):
