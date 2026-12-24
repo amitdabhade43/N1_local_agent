@@ -123,3 +123,8 @@ def test_choose_ui_presentation_does_not_invent_cards_without_verified_rows():
 
     assert choose_ui_presentation("List devices", []) is None
     assert choose_ui_presentation("List devices", [{"records": []}]) is None
+
+
+
+def test_operation_result_is_an_allowlisted_component():
+    assert "operation_result" in UI_COMPONENTS
