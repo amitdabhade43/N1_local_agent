@@ -188,10 +188,10 @@
     let card=parent.querySelector(".ninja-performance");
     if(!card){card=el("section","ninja-genui ninja-performance");card.append(el("div","ninja-genui-head","Execution performance"));card.append(el("div","ninja-genui-body"));parent.append(card);}
     const body=card.querySelector(".ninja-genui-body");body.replaceChildren();
-    const totals={llmMs:0,apiMs:0,llmCalls:0,apiCalls:0};
-    performanceEvents.forEach(item=>{const stage=String(item.stage||"");const ms=Number(item.elapsed_ms||0);if(stage==="llm_inference"||stage==="llm_agent"){totals.llmMs+=ms;if(stage==="llm_inference")totals.llmCalls+=1;}if(stage==="ninjaone_tool"||stage==="mcp_openapi_read"){totals.apiMs+=ms;totals.apiCalls+=1;}});
+    const totals={llmMs:0,apiMs:0,runMs:0,llmCalls:0,apiCalls:0};
+    performanceEvents.forEach(item=>{const stage=String(item.stage||"");const ms=Number(item.elapsed_ms||0);if(stage==="llm_inference"||stage==="llm_agent"){totals.llmMs+=ms;if(stage==="llm_inference")totals.llmCalls+=1;}if(stage==="ninjaone_tool"||stage==="mcp_openapi_read"){totals.apiMs+=ms;totals.apiCalls+=1;}if(stage==="run_total")totals.runMs=ms;});
     const grid=el("div","ninja-genui-metrics");
-    grid.append(metricCard("LLM calls",totals.llmCalls),metricCard("LLM time",Math.round(totals.llmMs)+" ms"),metricCard("API time",Math.round(totals.apiMs)+" ms"),metricCard("API operations",totals.apiCalls),metricCard("Token usage","Not exposed by provider"));
+    grid.append(metricCard("LLM calls",totals.llmCalls),metricCard("LLM time",Math.round(totals.llmMs)+" ms"),metricCard("API time",Math.round(totals.apiMs)+" ms"),metricCard("API operations",totals.apiCalls),metricCard("Total duration",Math.round(totals.runMs)+" ms"),metricCard("Token usage","Not exposed by provider"));
     body.append(grid);
   }
   function reset(){subagentNames.clear();performanceEvents.length=0;}
