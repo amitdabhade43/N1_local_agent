@@ -21,6 +21,7 @@ UI_COMPONENTS = frozenset({
     "device_detail",
     "relationship_graph",
     "investigation_report",
+    "operation_result",
 })
 
 SENSITIVE_KEYS = frozenset({
