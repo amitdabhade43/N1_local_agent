@@ -885,7 +885,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
     clarification_guidance = _CLARIFICATION_GUIDANCE if _has_pending_clarification(hist) else ""
     if resumed_access:
         clarification_guidance += (
-            "\\n\\nACCESS REQUEST CONTINUATION: This turn resumes an exact candidate selected "
+            "\n\nACCESS REQUEST CONTINUATION: This turn resumes an exact candidate selected "
             "from the previous identity clarification. Preserve the original People, Access "
             "and Inventory context; re-verify the exact email, end-user type and device record "
             "before preparing the approval-only change."
