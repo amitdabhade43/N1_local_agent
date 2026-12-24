@@ -332,11 +332,11 @@ def test_access_clarification_does_not_route_free_text_as_a_new_request():
     assert answer.startswith("Identity choice required:")
 
 
-def test_tool_fingerprint_uses_operation_identity_not_operation_alias():
-    ninja_agent.OPS = {
+def test_tool_fingerprint_uses_operation_identity_not_operation_alias(monkeypatch):
+    monkeypatch.setattr(ninja_agent, "OPS", {
         "listUsers": {"id": "listUsers", "method": "GET", "path": "/v2/users"},
         "getUsers": {"id": "getUsers", "method": "GET", "path": "/v2/users"},
-    }
+    })
     first = ninja_native._tool_call_fingerprint("call_api", {
         "operation_id": "listUsers", "query": {"pageSize": 100}
     })
@@ -346,9 +346,9 @@ def test_tool_fingerprint_uses_operation_identity_not_operation_alias():
     assert first == second
 
 
-def test_tool_fingerprint_preserves_pagination_differences():
+def test_tool_fingerprint_preserves_pagination_differences(monkeypatch):
     operation_id = "listUsers"
-    ninja_agent.OPS = {operation_id: {"id": operation_id, "method": "GET", "path": "/v2/users"}}
+    monkeypatch.setattr(ninja_agent, "OPS", {operation_id: {"id": operation_id, "method": "GET", "path": "/v2/users"}})
     first = ninja_native._tool_call_fingerprint("call_api", {
         "operation_id": operation_id, "query": {"pageSize": 100, "after": 10}
     })
