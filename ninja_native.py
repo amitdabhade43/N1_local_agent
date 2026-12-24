@@ -993,6 +993,30 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             msgs.append({"role": "tool", "tool_call_id": tc.id, "content": out})
         if ui_rendered:
             break
+    # Deterministic fallback: every run reaches the result-to-UI decision engine.
+    # Rich components are emitted only when verified read-only records exist;
+    # approvals, mutations, and ordinary conversational replies keep their own UI.
+    has_ui_component = any(item.get("kind") == "generative_ui" for item in activity)
+    ui_evidence = [
+        item["_ui_evidence"] for item in activity
+        if item.get("kind") == "result" and item.get("success") is True
+        and isinstance(item.get("_ui_evidence"), dict)
+    ]
+    has_approval_request = any(item.get("kind") == "approval_required" for item in activity)
+    if (
+        not has_ui_component
+        and not has_approval_request
+        and not _is_mutation_request(q)
+        and ui_evidence
+    ):
+        from generative_ui import choose_ui_presentation
+        presentation = choose_ui_presentation(q, ui_evidence)
+        if presentation:
+            component = build_ui_spec(presentation, ui_evidence)
+            if component:
+                record_activity({"kind": "generative_ui", "component": component})
+                if not answer or answer.startswith("I couldn't finish within the step limit"):
+                    answer = f"Displayed {component['metrics']['records']} verified NinjaOne records."
     # Private evidence is used only to bind the generative component. It is not
     # returned in ordinary activity payloads or exposed as a second data channel.
     for item in activity:
