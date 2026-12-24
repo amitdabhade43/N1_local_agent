@@ -205,17 +205,24 @@ function renderApprovalCard(parent,action){
     ?(ok?'NinjaOne confirmed the change.':'The change was not confirmed: '+(result.error||result.message||'Unknown error'))
     :(ok?'The request was rejected.':(result.message||'Could not reject the request.'));
    if(decision==='approve'&&ok){
-    const resultBox=document.createElement('div');resultBox.className='approval-result';
-    const resultTitle=document.createElement('b');resultTitle.textContent='Execution result';
-    const resultText=document.createElement('p');
-    const data=result.result||{};
-    const name=[data.firstName,data.lastName].filter(Boolean).join(' ');
-    const accessible=Array.isArray(data.accessibleDeviceIds)?data.accessibleDeviceIds:null;
-    resultText.textContent=(name?name+' · ':'')+(data.email?data.email+' · ':'')+
-      (accessible?'Accessible device IDs now: '+accessible.join(', '):'NinjaOne returned a successful response.');
+    const data=result.result&&typeof result.result==='object'?result.result:{};
+    const safeResult={status:'Confirmed',operation:approvalSummary(action),method:(action.method||'WRITE').toUpperCase(),endpoint:action.path||'NinjaOne API request'};
+    ['firstName','lastName','email','accessibleDeviceIds','assignedDeviceIds','id','deviceId','userId'].forEach(key=>{
+      const value=data[key];
+      if(value!==undefined&&value!==null&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean'||Array.isArray(value)))
+        safeResult[key]=Array.isArray(value)?value.join(', '):String(value).slice(0,300);
+    });
+    if(window.NinjaAgUi?.renderComponent){
+      window.NinjaAgUi.renderComponent(card,{
+        schema:'ninjaone.ui.v1',component:'operation_result',
+        title:'Change confirmed by NinjaOne',
+        description:'The approved request completed successfully. Values below come from the execution response and request.',
+        columns:Object.keys(safeResult),records:[safeResult],metrics:{records:1},
+        sources:['Approved NinjaOne operation'],evidence_backed:true,completeness:'verified'
+      });
+    }
     const raw=document.createElement('details');const rawSummary=document.createElement('summary');rawSummary.textContent='View API response';
-    const rawPre=document.createElement('pre');rawPre.textContent=JSON.stringify(result,null,2);raw.append(rawSummary,rawPre);
-    resultBox.append(resultTitle,resultText,raw);card.append(resultBox);
+    const rawPre=document.createElement('pre');rawPre.textContent=JSON.stringify(result,null,2);raw.append(rawSummary,rawPre);card.append(raw);
    }else if(!ok){approve.disabled=false;reject.disabled=false;}
   }catch(error){status.textContent='Approval request failed: '+error.message;approve.disabled=false;reject.disabled=false;}
  }
