@@ -50,28 +50,20 @@ def _requires_ninjaone_tool(content):
 
 
 def _prefer_generative_ui_request(content):
-    """Route structured NinjaOne result requests through evidence-backed UI rendering."""
+    """Route read/result intents through verified structured rendering, independent of schema."""
     text = re.sub(r"\s+", " ", str(content or "").strip().casefold())
     if not text or _is_mutation_request(text):
         return False
-    has_resource = bool(re.search(
-        r"\b(?:devices?|computers?|end[\s-]?users?|users?|technicians?|tickets?|"
-        r"activities|activity|patches|organizations?|locations?|alerts?|scripts?)\b",
+    return bool(re.search(
+        r"\b(?:list|show|display|get|retrieve|fetch|find|search|inspect|"
+        r"details?|history|audit|timeline|status|health|count|how many|"
+        r"compare|summarize|report|latest|newest|most recent)\b",
         text,
     ))
-    has_result_intent = bool(re.search(
-        r"\b(?:list|show|display|get|retrieve|fetch|find|search|details?|"
-        r"history|audit|timeline|status|health|online|offline|count|how many|"
-        r"accessible|assigned|latest|newest|most recent)\b",
-        text,
-    ))
-    return has_resource and has_result_intent
 
 
 def _native_tool_result_succeeded(tool_name, output):
     """Use the shared verifier for live-data tool envelopes."""
-    if tool_name not in {"call_api", "resolve_entity"}:
-        return None
     verification = core.verify_tool_result(tool_name, output)
     return verification.get("status") in {"verified", "partial"}
 
