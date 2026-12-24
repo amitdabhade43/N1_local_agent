@@ -1705,7 +1705,7 @@ for _tool_name, _handler in DISPATCH.items():
         read_only=_tool_name not in {"call_api", "run_library_script"},
         concurrent_safe=_tool_name in {"search_api", "search_fields", "inspect_schema", "inspect_api", "resolve_entity", "list_automation_scripts", "get_device_scripting_options", "verify_library_script_execution"},
         category="ninjaone",
-        result_kind=("records" if _tool_name in {"call_api", "resolve_entity"} else "schema"),
+        result_kind=("records" if _tool_name in {"call_api", "resolve_entity", "list_automation_scripts"} else "schema"),
     ))
 
 NINJA_AGENTS = AgentRegistry(default_agent="general")
@@ -1955,6 +1955,22 @@ def verify_tool_result(tool_name, output):
         if parsed.get("partial"):
             return {"status": "partial", "checks": ["matches_array_present", "pagination_complete"], "note": parsed.get("pagination_note", "Tool result is partial.")}
         return {"status": "verified", "checks": ["valid_json", "matches_array_present", "pagination_complete"], "note": f'{parsed.get("total_matches", len(parsed["matches"]))} matching record(s) in the returned result.'}
+    if isinstance(parsed.get("scripts"), list):
+        complete = parsed.get("catalog_complete") is not False and parsed.get("truncated") is not True
+        if not complete:
+            return {
+                "status": "partial",
+                "checks": ["valid_json", "scripts_array_present", "catalog_completeness"],
+                "note": parsed.get("catalog_note") or (
+                    "The script catalog is truncated by the display limit."
+                    if parsed.get("truncated") else "The API did not establish catalog completeness."
+                ),
+            }
+        return {
+            "status": "verified",
+            "checks": ["valid_json", "scripts_array_present", "catalog_completeness"],
+            "note": f'{parsed.get("total", len(parsed["scripts"]))} script record(s) returned from the complete catalog.',
+        }
     if parsed.get("partial"):
         return {"status": "partial", "checks": ["valid_json", "pagination_complete"], "note": parsed.get("pagination_note") or parsed.get("count_scope") or "API result is partial."}
     if parsed.get("truncated"):
