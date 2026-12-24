@@ -1848,11 +1848,12 @@ def _agui_safe_value(value: Any, depth: int = 0) -> Any:
     """Bound and redact event payloads before they cross the browser boundary."""
     if depth > 5:
         return "[nested value omitted]"
-    secret_terms = ("password", "secret", "token", "credential", "authorization", "cookie", "api_key")
+    secret_terms = ("password", "secret", "token", "credential", "authorization", "cookie", "apikey")
     if isinstance(value, dict):
         clean = {}
         for key, item in list(value.items())[:80]:
-            clean[str(key)] = ("[redacted]" if any(term in str(key).casefold() for term in secret_terms)
+            folded_key = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+            clean[str(key)] = ("[redacted]" if any(term in folded_key for term in secret_terms)
                                else _agui_safe_value(item, depth + 1))
         return clean
     if isinstance(value, (list, tuple)):
@@ -1872,7 +1873,7 @@ def _agui_safe_text(value: Any, limit: int = 4000) -> str:
         return json.dumps(_agui_safe_value(parsed), ensure_ascii=False, default=str)[:limit]
     except (TypeError, ValueError):
         raw = re.sub(
-            r"(?i)(password|secret|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key)(\s*[:=]\s*)[^,;\s]+",
+            r"(?i)(password|secret|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key|apikey)(\s*[:=]\s*)[^,;\s]+",
             r"\1\2[redacted]", raw,
         )
         return raw[:limit]
