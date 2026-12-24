@@ -3,7 +3,7 @@
 (() => {
   "use strict";
   const esc = value => value == null ? "" : String(value);
-  const subagentNames = new Map();
+  const subagentNames = new Map();\n  const performanceEvents = [];
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -72,7 +72,7 @@
   function renderComponent(parent, spec) {
     style();
     if (!parent || !spec || spec.schema !== "ninjaone.ui.v1") return;
-    const allowed = new Set(["device_table","health_dashboard","activity_timeline","patch_status","user_access_matrix","generic_table"]);
+    const allowed = new Set(["device_table","health_dashboard","activity_timeline","patch_status","user_access_matrix","generic_table","device_detail","relationship_graph","investigation_report"]);
     if (!allowed.has(spec.component) || !Array.isArray(spec.records)) return;
     const columns = Array.isArray(spec.columns) ? spec.columns.slice(0,8) : [];
     const records = spec.records.slice(0,50);
@@ -90,7 +90,14 @@
       Object.entries(metrics.status_counts).slice(0,4).forEach(([key,value])=>metricGrid.append(metricCard(key,value)));
     }
     body.append(metricGrid);
-    if (spec.component === "health_dashboard" && metrics.status_counts) {
+    if (spec.component === "device_detail") {
+      records.forEach(record=>{const detail=el("div","ninja-genui-metric");Object.entries(record||{}).slice(0,16).forEach(([key,value])=>{const line=el("div","",key+": "+esc(value));line.style.padding="4px 0";detail.append(line)});body.append(detail);});
+    } else if (spec.component === "relationship_graph") {
+      const graph=el("div","ninja-genui-status");
+      records.forEach((record,index)=>{const node=el("div","ninja-genui-metric");const label=record.name||record.systemName||record.email||record.id||("Record "+(index+1));node.append(el("b","",label));Object.entries(record||{}).filter(([key])=>!["name","systemName","email","id"].includes(key)).slice(0,5).forEach(([key,value])=>node.append(el("span","",key+": "+esc(value))));graph.append(node);if(index<records.length-1)graph.append(el("div","ninja-genui-desc","↕ related evidence record"));});body.append(graph);
+    } else if (spec.component === "investigation_report") {
+      const report=el("div","ninja-genui-status");report.append(el("b","","Evidence summary"));report.append(el("p","ninja-genui-desc",records.length+" verified record(s) supplied by "+(Array.isArray(spec.sources)?spec.sources.join(", "):"NinjaOne read operations")+"."));Object.entries(metrics.status_counts||{}).slice(0,8).forEach(([key,value])=>report.append(el("div","ninja-subagent-row",key+": "+value)));body.append(report);
+    } else if (spec.component === "health_dashboard" && metrics.status_counts) {
       const statusWrap=el("div","ninja-genui-status");
       const total=Object.values(metrics.status_counts).reduce((sum,value)=>sum+Number(value||0),0)||1;
       Object.entries(metrics.status_counts).slice(0,8).forEach(([label,value])=>{
