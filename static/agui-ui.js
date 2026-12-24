@@ -9,13 +9,23 @@
     let wrap=parent.querySelector(".ninja-subagents");
     if(!wrap){wrap=el("section","ninja-subagents");wrap.append(el("div","ninja-team-head","Agent collaboration · parent and child tasks"));parent.append(wrap);}
     const id=task.task_id||"";
-    const row=el("div","ninja-subagent-row");row.dataset.subagentId=id;
+    const row=el("div","ninja-subagent-row");
+    row.dataset.subagentId=id;
+    row.dataset.status=task.status||"queued";
     const left=el("div");
-    left.append(el("b","","↳ "+(task.name||"Specialist")),el("div","ninja-genui-desc",task.description||"Child task"));
+    left.append(el("b","","↳ "+(task.name||"Specialist")));
+    left.append(el("div","ninja-genui-desc",task.description||"Child task"));
+    left.append(el("div","ninja-genui-desc",task.parent_task_id?"Parent task: "+task.parent_task_id:"Parent orchestrator task"));
     const detail=task.error||task.result||((task.dependencies||[]).length?"Dependencies: "+task.dependencies.join(", "):"No dependencies · parallel child");
     left.append(el("div","ninja-genui-desc",detail));
-    row.append(left);row.append(el("span","ninja-genui-tag",task.status||"queued"));
+    row.append(left);
+    row.append(el("span","ninja-genui-tag",task.status||"queued"));
     if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);else wrap.append(row);}else wrap.append(row);
+    const rows=[...wrap.querySelectorAll(".ninja-subagent-row")];
+    let summary=wrap.querySelector(".ninja-task-summary");
+    if(!summary){summary=el("div","ninja-team-note");summary.className="ninja-team-note ninja-task-summary";wrap.append(summary);}
+    const count=status=>rows.filter(item=>item.dataset.status===status).length;
+    summary.textContent=rows.length+" child task(s) · "+count("running")+" running · "+count("completed")+" completed · "+count("failed")+" failed";
   }
   const performanceEvents = [];
   const el = (tag, className, text) => {
