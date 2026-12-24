@@ -1,0 +1,202 @@
+import json
+import unittest
+from unittest.mock import patch
+
+import ninja_agent as core
+from ninja_openapi import build_operations
+
+
+class AutomationLibraryWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.original = {
+            "OPS": core.OPS,
+            "IDX": core.IDX,
+            "SPEC_DATA": core.SPEC_DATA,
+            "SCOPE": core.SCOPE,
+        }
+        self.spec = {
+            "openapi": "3.0.1",
+            "paths": {
+                "/v2/automation/scripts": {
+                    "get": {
+                        "operationId": "getAutomationScripts",
+                        "summary": "List all available automation scripts",
+                        "description": "Returns the approved automation library.",
+                        "responses": {"200": {"content": {"application/json": {
+                            "schema": {"type": "array", "items": {"type": "object",
+                                "properties": {
+                                    "id": {"type": "integer"},
+                                    "name": {"type": "string"},
+                                    "active": {"type": "boolean"},
+                                    "language": {"type": "string"},
+                                    "scriptParameters": {"type": "array", "items": {"type": "string"}},
+                                    "scriptVariables": {"type": "array", "items": {"type": "object"}},
+                                }}
+                        }}}}},
+                    }
+                },
+                "/v2/device/{id}/scripting/options": {
+                    "get": {
+                        "operationId": "requestScriptingOptions",
+                        "summary": "Device scripting options",
+                        "parameters": [{"name": "id", "in": "path", "required": True,
+                                        "schema": {"type": "integer"}}],
+                        "responses": {"200": {"content": {"application/json": {
+                            "schema": {"type": "object", "properties": {
+                                "scripts": {"type": "array", "items": {"type": "object"}},
+                                "credentials": {"type": "object"},
+                            }}
+                        }}}},
+                    }
+                },
+                "/v2/device/{id}/script/run": {
+                    "post": {
+                        "operationId": "runScriptOnDevice",
+                        "summary": "Run script or built-in action",
+                        "description": "Run a library script on a device.",
+                        "parameters": [{"name": "id", "in": "path", "required": True,
+                                        "schema": {"type": "integer"}}],
+                        "requestBody": {"content": {"application/json": {
+                            "schema": {"type": "object", "properties": {
+                                "type": {"type": "string", "enum": ["ACTION", "SCRIPT"]},
+                                "id": {"type": "integer"},
+                                "uid": {"type": "string"},
+                                "parameters": {"type": "string"},
+                                "runAs": {"type": "string"},
+                            }}
+                        }}},
+                        "responses": {"200": {"description": "Accepted"}},
+                    }
+                },
+            },
+        }
+        core.SPEC_DATA = self.spec
+        core.OPS = build_operations(self.spec)
+        core.IDX = core.Index(core.OPS)
+        core.SCOPE = "monitoring management"
+        core.set_active_session("automation-session")
+        core.clear_pending_session("automation-session")
+        self.script = {
+            "id": 71,
+            "name": "Approved inventory check",
+            "description": "Collects inventory details.",
+            "active": True,
+            "language": "PowerShell",
+            "scriptParameters": ["siteName"],
+            "scriptVariables": [],
+        }
+        self.options = {
+            "scripts": [{"type": "SCRIPT", "id": 71, "name": "Approved inventory check",
+                         "language": "PowerShell", "architecture": ["x64"]}],
+            "credentials": {"roles": ["SYSTEM"], "credentials": []},
+        }
+
+    def tearDown(self):
+        core.clear_pending_session("automation-session")
+        core.clear_active_session()
+        core.OPS = self.original["OPS"]
+        core.IDX = self.original["IDX"]
+        core.SPEC_DATA = self.original["SPEC_DATA"]
+        core.SCOPE = self.original["SCOPE"]
+
+    def _prepare(self, **overrides):
+        args = {"device_id": 9001, "script_id": 71, "parameters": {"siteName": "North"}, "run_as": "SYSTEM"}
+        args.update(overrides)
+        with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
+            core, "_device_script_options", return_value=self.options
+        ):
+            return json.loads(core.t_run_library_script(args))
+
+    def test_script_run_is_prepared_for_approval_and_uses_only_library_metadata(self):
+        with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
+            core, "_device_script_options", return_value=self.options
+        ), patch.object(core, "http_request") as request:
+            result = json.loads(core.t_run_library_script({
+                "device_id": 9001, "script_id": 71,
+                "parameters": {"siteName": "North"}, "run_as": "SYSTEM",
+            }))
+        self.assertTrue(result["approval_required"])
+        self.assertEqual(result["path"], "/v2/device/9001/script/run")
+        self.assertEqual(result["body"], {
+            "type": "SCRIPT", "id": 71, "parameters": "siteName=North", "runAs": "SYSTEM"
+        })
+        self.assertIn("Approved inventory check", result["summary"])
+        self.assertNotIn("script", result["body"])
+        request.assert_not_called()
+
+    def test_inactive_library_script_is_rejected(self):
+        inactive = dict(self.script, active=False)
+        with patch.object(core, "_script_by_id", return_value=inactive), patch.object(
+            core, "_device_script_options", return_value=self.options
+        ):
+            result = json.loads(core.t_run_library_script({"device_id": 9001, "script_id": 71}))
+        self.assertIn("active", result["error"].lower())
+        self.assertNotIn("approval_required", result)
+
+    def test_script_not_available_for_device_is_rejected(self):
+        options = dict(self.options, scripts=[])
+        with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
+            core, "_device_script_options", return_value=options
+        ):
+            result = json.loads(core.t_run_library_script({"device_id": 9001, "script_id": 71}))
+        self.assertIn("not available", result["error"].lower())
+
+    def test_undeclared_parameters_and_arbitrary_code_arguments_are_rejected(self):
+        with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
+            core, "_device_script_options", return_value=self.options
+        ):
+            bad_parameter = json.loads(core.t_run_library_script({
+                "device_id": 9001, "script_id": 71, "parameters": {"unlisted": "value"}
+            }))
+            arbitrary_code = json.loads(core.t_run_library_script({
+                "device_id": 9001, "script_id": 71, "script": "Write-Host unsafe"
+            }))
+        self.assertEqual(bad_parameter["error"], "Library script validation failed")
+        self.assertIn("Unknown script parameter", bad_parameter["details"][0])
+        self.assertIn("Unsupported script execution arguments", arbitrary_code["error"])
+
+    def test_generic_call_api_cannot_bypass_library_script_workflow(self):
+        with patch.object(core, "http_request") as request:
+            result = json.loads(core.t_call({
+                "operation_id": "runScriptOnDevice",
+                "path_params": {"id": 9001},
+                "body": {"type": "SCRIPT", "id": 71},
+            }))
+        self.assertIn("run_library_script", result["error"])
+        request.assert_not_called()
+
+    def test_approval_rechecks_library_and_device_then_reports_submission_not_completion(self):
+        prepared = self._prepare()
+        with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
+            core, "_device_script_options", return_value=self.options
+        ), patch.object(core, "http_request", return_value={"status": "accepted"}) as request:
+            result = core.execute_pending_action(prepared["action_id"], "automation-session")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["execution_status"], "submitted")
+        self.assertIn("not successful script completion", result["message"])
+        request.assert_called_once()
+        self.assertTrue(request.call_args.kwargs["approved"])
+
+    def test_approval_rejects_script_that_was_deactivated_after_preparation(self):
+        prepared = self._prepare()
+        with patch.object(core, "_script_by_id", side_effect=ValueError("Only active scripts")) as lookup, patch.object(
+            core, "http_request"
+        ) as request:
+            result = core.execute_pending_action(prepared["action_id"], "automation-session")
+        self.assertFalse(result["ok"])
+        self.assertIn("Only active scripts", result["error"])
+        request.assert_not_called()
+
+    def test_automation_tools_are_registered_and_isolated_to_automation_specialist(self):
+        declared = {item["function"]["name"] for item in core.TOOLS}
+        self.assertEqual(declared, set(core.DISPATCH))
+        self.assertTrue({"list_automation_scripts", "get_device_scripting_options", "run_library_script"} <= declared)
+        automation = next(agent for agent in core.NINJA_AGENTS._agents if agent.name == "automation")
+        general = next(agent for agent in core.NINJA_AGENTS._agents if agent.name == "general")
+        self.assertIn("run_library_script", automation.allowed_tools)
+        self.assertNotIn("run_library_script", general.allowed_tools)
+        self.assertFalse(core.NINJA_TOOL_REGISTRY.get("run_library_script").read_only)
+
+
+if __name__ == "__main__":
+    unittest.main()
