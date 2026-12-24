@@ -49,6 +49,25 @@ def _requires_ninjaone_tool(content):
     return resource_mentioned or operation_language
 
 
+def _prefer_generative_ui_request(content):
+    """Route structured NinjaOne result requests through evidence-backed UI rendering."""
+    text = re.sub(r"\\s+", " ", str(content or "").strip().casefold())
+    if not text or _is_mutation_request(text):
+        return False
+    has_resource = bool(re.search(
+        r"\\b(?:devices?|computers?|end[\\s-]?users?|users?|technicians?|tickets?|"
+        r"activities|activity|patches|organizations?|locations?|alerts?|scripts?)\\b",
+        text,
+    ))
+    has_result_intent = bool(re.search(
+        r"\\b(?:list|show|display|get|retrieve|fetch|find|search|details?|"
+        r"history|audit|timeline|status|health|online|offline|count|how many|"
+        r"accessible|assigned|latest|newest|most recent)\\b",
+        text,
+    ))
+    return has_resource and has_result_intent
+
+
 def _native_tool_result_succeeded(tool_name, output):
     """Use the shared verifier for live-data tool envelopes."""
     if tool_name not in {"call_api", "resolve_entity"}:
@@ -443,6 +462,11 @@ def _try_fast_path(session_id, content):
                 {"kind": "call", "tool": "add_device_access", "arguments": {"question": question}},
                 {"kind": "result", "tool": "add_device_access", "result": str(write_result)[:2500]},
             ]
+        # Structured result requests should flow through the Native tool loop so
+        # verified API records reach the central Generative UI selector. Simple
+        # conversational/count shortcuts can still use the deterministic fast path.
+        if _prefer_generative_ui_request(question):
+            return None
         try:
             answer = core.fast_path(question, history)
         except requests.RequestException:
