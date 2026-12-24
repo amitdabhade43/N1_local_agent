@@ -72,7 +72,7 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
                                         "seriesUid": {"type": "string"},
                                     }}
                             }}
-                        }}}},
+                        }}}},}
                     }
                 },
                 "/v2/device/{id}/script/run": {
