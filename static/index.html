@@ -354,7 +354,7 @@ async function send(){
      else if(event.type==='TOOL_CALL_RESULT')showProgress('Received result from tool call.','result');
      else if(event.type==='CUSTOM'){
       if(event.name==='ninja.specialist_team')window.NinjaAgUi?.renderTeam(body,event.value);
-      else if(event.name==='ninja.generative_ui')window.NinjaAgUi?.renderComponent(body,event.value);\n       else if(event.name==='ninja.performance')window.NinjaAgUi?.renderPerformance(body,event.value);
+      else if(event.name==='ninja.generative_ui')window.NinjaAgUi?.renderComponent(body,event.value);
        else if(event.name==='ninja.subagent_task')window.NinjaAgUi?.renderTask(body,event.value);
       else if(event.name==='ninja.performance')window.NinjaAgUi?.renderPerformance(body,event.value);
        else if(event.name==='ninja.approval')showProgress('Approval request prepared; no change executed.','approval',{activity_event:{kind:'approval_required',action:event.value}});
