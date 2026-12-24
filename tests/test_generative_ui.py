@@ -22,6 +22,25 @@ def test_extract_ui_evidence_requires_explicit_live_record_provenance():
     )["records"][0]["systemName"] == "LAPTOP-7"
 
 
+def test_extract_ui_evidence_accepts_script_catalog_rows():
+    raw = json.dumps({
+        "total": 1,
+        "returned": 1,
+        "scripts": [{"id": 71, "name": "Inventory check", "active": True}],
+        "catalog_complete": True,
+        "truncated": False,
+    })
+
+    evidence = extract_ui_evidence(
+        "list_automation_scripts", raw, result_kind="records"
+    )
+
+    assert evidence is not None
+    assert evidence["records"] == [
+        {"id": 71, "name": "Inventory check", "active": True}
+    ]
+
+
 def test_extract_ui_evidence_removes_credential_fields_and_bounds_rows():
     raw = json.dumps({"rows": [
         {"id": 1, "name": "Device A", "accessToken": "should-not-leak",
