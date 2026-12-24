@@ -129,6 +129,27 @@ class OpenApiCatalogTests(unittest.TestCase):
         self.assertTrue(details["request_body_required"])
         self.assertEqual(details["request_body_schema"]["required"], ["name", "kind"])
 
+    def test_compact_operation_description_exposes_request_and_response_fields(self):
+        self.spec["paths"]["/v2/things"]["post"]["responses"] = {
+            "200": {"content": {"application/json": {
+                "schema": {"type": "object", "properties": {
+                    "id": {"type": "integer", "description": "Created record ID"},
+                    "status": {"type": "string", "enum": ["created", "queued"]},
+                }}
+            }}}
+        }
+        operation = build_operations(self.spec)["createThing"]
+        details = describe_operation(operation)
+        self.assertEqual(
+            [field["name"] for field in details["request_body_fields"]],
+            ["name", "kind", "enabled", "owner", "reviewer"],
+        )
+        self.assertEqual(
+            [field["name"] for field in details["response_fields"]["200"]],
+            ["id", "status"],
+        )
+        self.assertEqual(details["response_fields"]["200"][1]["enum"], ["created", "queued"])
+
 
 if __name__ == "__main__":
     unittest.main()
