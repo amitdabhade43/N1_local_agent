@@ -135,7 +135,7 @@ def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dic
     if not records:
         return None
 
-    text = re.sub(r"\\s+", " ", str(question or "").casefold())
+    text = re.sub(r"\s+", " ", str(question or "").casefold())
     keys = {str(key).casefold() for row in records for key in row}
     if any(term in text for term in ("activity", "audit", "history", "deleted", "timeline")):
         component = "activity_timeline"
