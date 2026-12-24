@@ -332,6 +332,8 @@ async function send(){
    sessionId=data.session_id;progress.remove();body.textContent=data.answer;addActivity(pending,data.activity);
   }else{
    const aguiRunId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('run-'+Date.now());
+   // Establish the thread ID before streaming so approval cards capture the right session.
+   if(!sessionId)sessionId='thread-'+aguiRunId;
    const response=await fetch('/api/ag-ui/run',{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({threadId:sessionId||undefined,session_id:sessionId,runId:aguiRunId,provider:provider.value,model:model.value,messages:[{id:'user-'+aguiRunId,role:'user',content:text}]})});
    if(!response.ok){let detail='Request failed';try{const err=await response.json();detail=err.detail||detail}catch{}throw new Error(detail)}
    if(!response.body)throw new Error('Streaming response is not supported by this browser.');
