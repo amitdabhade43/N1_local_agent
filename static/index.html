@@ -226,7 +226,7 @@ function renderApprovalCard(parent,action){
          ?'The script-run request was accepted. Script completion and exit status have not yet been verified.'
          :'The approved request completed successfully. Values below come from the execution response and request.',
         columns:Object.keys(safeResult),records:[safeResult],metrics:{records:1},
-        sources:['Approved NinjaOne operation'],evidence_backed:true,completeness:'verified'
+        sources:['Approved NinjaOne operation'],evidence_backed:!scriptSubmitted,completeness:scriptSubmitted?'partial':'verified'
       });
     }
     const raw=document.createElement('details');const rawSummary=document.createElement('summary');rawSummary.textContent='View API response';
