@@ -152,8 +152,7 @@ class AgUiRunRequest(BaseModel):
     context: list[dict[str, Any]] = Field(default_factory=list)
     forwarded_props: dict[str, Any] | None = Field(default=None, alias="forwardedProps")
 
-    class Config:
-        allow_population_by_field_name = True
+    model_config = {"populate_by_name": True}
 
 
 class ActionApprovalRequest(BaseModel):
@@ -1840,7 +1839,7 @@ def _agui_extract_user_text(req: AgUiRunRequest) -> str:
             return content.strip()
         if isinstance(content, list):
             parts = [str(part.get("text", "")) for part in content
-                     if isinstance(part, dict) and part.get("type") in {"text", "input_text"}]
+                     if isinstance(part, dict) and isinstance(part.get("text"), str)]
             return "\n".join(part for part in parts if part).strip()
     return ""
 
@@ -1919,7 +1918,7 @@ async def agui_run(req: AgUiRunRequest):
                     publish(agui_runtime.custom("ninja.generative_ui", _agui_safe_value(component)))
             elif kind == "approval_required":
                 publish(agui_runtime.custom("ninja.approval", _agui_safe_value(item.get("action") or {})))
-                publish(agui_runtime.activity(activity_message_id, "NINJAONE_APPROVAL", {
+                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_APPROVAL", {
                     "status": "awaiting_user_approval",
                     "message": "A change is prepared but has not been executed.",
                 }))
@@ -1932,7 +1931,7 @@ async def agui_run(req: AgUiRunRequest):
                 args = json.dumps(_agui_safe_value(item.get("arguments") or {}), ensure_ascii=False)
                 publish(agui_runtime.event("TOOL_CALL_ARGS", tool_call_id=tool_id, delta=args or "{}"))
                 publish(agui_runtime.event("TOOL_CALL_END", tool_call_id=tool_id))
-                publish(agui_runtime.activity(activity_message_id, "NINJAONE_TOOL", {
+                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_TOOL", {
                     "status": "started", "tool": tool_name,
                     "arguments": _agui_safe_value(item.get("arguments") or {}),
                 }))
@@ -1944,7 +1943,7 @@ async def agui_run(req: AgUiRunRequest):
                         "TOOL_CALL_RESULT", message_id=message_id, tool_call_id=ids.pop(0),
                         content=_agui_safe_text(item.get("result"), 4000), role="tool",
                     ))
-                publish(agui_runtime.activity(activity_message_id, "NINJAONE_TOOL_RESULT", {
+                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_TOOL_RESULT", {
                     "status": "verified" if item.get("success") is True else "completed",
                     "tool": tool_name, "verified": item.get("success") is True,
                     "result_preview": _agui_safe_text(item.get("result"), 1200),
@@ -1962,7 +1961,7 @@ async def agui_run(req: AgUiRunRequest):
                     publish(agui_runtime.event("SUBAGENT_ERROR", subagent_run_id=task_id,
                                                message=str(item.get("error") or "Specialist task failed")[:500]))
             else:
-                publish(agui_runtime.activity(activity_message_id, "NINJAONE_ACTIVITY", safe_item))
+                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_ACTIVITY", safe_item))
 
         def progress_callback(item: dict[str, Any]):
             if not isinstance(item, dict):
@@ -1971,7 +1970,7 @@ async def agui_run(req: AgUiRunRequest):
             if isinstance(activity_item, dict):
                 emit_activity(activity_item)
             else:
-                publish(agui_runtime.activity(activity_message_id, "NINJAONE_PROGRESS", {
+                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_PROGRESS", {
                     "stage": str(item.get("stage") or "working"),
                     "message": str(item.get("message") or "Agent is working")[:500],
                 }))
