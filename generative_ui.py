@@ -138,7 +138,7 @@ def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dic
     keys = {str(key).casefold() for row in records for key in row}
     # Infer a presentation from generic record structure, not resource names.
     normalized_keys = {re.sub(r"[^a-z0-9]", "", key.casefold()) for key in keys}
-    has_time = any(any(token in key for token in ("timestamp", "datetime", "createdat", "updatedat", "eventtime")) for key in normalized_keys)
+    has_time = any(any(token in key for token in ("timestamp", "datetime", "createdat", "updatedat", "eventtime")) or key.endswith("time") for key in normalized_keys)
     has_event = any(any(token in key for token in ("event", "activity", "action")) for key in normalized_keys)
     has_status = bool(normalized_keys.intersection({"status", "state", "health", "result", "severity"}))
     detail_intent = any(term in text for term in ("detail", "details", "information", "inspect"))
