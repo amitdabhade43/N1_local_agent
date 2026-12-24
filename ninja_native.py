@@ -55,9 +55,15 @@ def _prefer_generative_ui_request(content):
     text = re.sub(r"\s+", " ", str(content or "").strip().casefold())
     if not text or _is_mutation_request(text):
         return False
+    # Simple count requests are cheaper and clearer through deterministic
+    # recipes; collection/detail requests continue to the evidence-backed UI path.
+    if re.search(r"\b(?:count|how many|total|number of)\b", text) and not re.search(
+        r"\b(?:list|show|display|details?|history|audit|timeline|report)\b", text
+    ):
+        return False
     return bool(re.search(
         r"\b(?:list|show|display|get|retrieve|fetch|find|search|inspect|"
-        r"details?|history|audit|timeline|status|health|count|how many|"
+        r"details?|history|audit|timeline|status|health|"
         r"compare|summarize|report|latest|newest|most recent)\b",
         text,
     ))
