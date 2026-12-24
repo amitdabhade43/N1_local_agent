@@ -262,9 +262,9 @@ def test_accessible_device_list_phrase_resolves_person_through_native_preflight(
         "match": 1.0,
     }
     devices = ninja_agent.FetchRows([
-        {"id": 101, "systemName": "RENE-LAPTOP-01"},
-        {"id": 102, "systemName": "RENE-DESKTOP-02"},
-        {"id": 103, "systemName": "RENE-ASSIGNED-ONLY"},
+        {"id": 101, "systemName": "RENE-LAPTOP-01", "dnsName": "rene-laptop-01.hoerbiger.com"},
+        {"id": 102, "systemName": "RENE-DESKTOP-02", "dnsName": "rene-desktop-02.hoerbiger.com"},
+        {"id": 103, "systemName": "RENE-ASSIGNED-ONLY", "dnsName": "rene-assigned-only.hoerbiger.com"},
     ])
     device_operation = {
         "id": "getDevices",
@@ -299,10 +299,10 @@ def test_accessible_device_list_phrase_resolves_person_through_native_preflight(
     assert result is not None
     answer, activity = result
     assert "Accessible devices (2)" in answer
-    assert "RENE-LAPTOP-01 (ID 101)" in answer
-    assert "RENE-DESKTOP-02 (ID 102)" in answer
+    assert "Device ID: 101 | Device Name: RENE-LAPTOP-01 | DNS Name: rene-laptop-01.hoerbiger.com" in answer
+    assert "Device ID: 102 | Device Name: RENE-DESKTOP-02 | DNS Name: rene-desktop-02.hoerbiger.com" in answer
     assert "Assigned devices (1)" in answer
-    assert "RENE-ASSIGNED-ONLY (ID 103)" in answer
+    assert "Device ID: 103 | Device Name: RENE-ASSIGNED-ONLY | DNS Name: rene-assigned-only.hoerbiger.com" in answer
     assert resolve_calls == [{"kind": "end_user", "name": "rene"}]
     assert fetch_calls == [(device_operation, "/v2/devices", {})]
     assert activity[0]["tool"] == "fast_path"
