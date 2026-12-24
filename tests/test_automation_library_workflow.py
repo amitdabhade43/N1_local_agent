@@ -197,6 +197,11 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertNotIn("run_library_script", general.allowed_tools)
         self.assertFalse(core.NINJA_TOOL_REGISTRY.get("run_library_script").read_only)
 
+    def test_intent_search_prioritizes_script_execution_and_library_discovery(self):
+        self.assertEqual(core.IDX.search("run script on device", 1)[0]["id"], "runScriptOnDevice")
+        self.assertEqual(core.IDX.search("find automation scripts", 1)[0]["id"], "getAutomationScripts")
+        self.assertEqual(core.IDX.search("available scripts for device", 1)[0]["id"], "requestScriptingOptions")
+
 
 if __name__ == "__main__":
     unittest.main()
