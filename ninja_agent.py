@@ -570,8 +570,207 @@ def err(msg):
 
 
 def t_search(a):
-    hits = IDX.search(a.get("query", ""), max(1, min(12, int(a.get("limit", 8)))))
-    return "\n".join(describe(o) for o in hits) or err("no match; try different keywords")
+    query = str(a.get("query", "")).strip()
+    if not query:
+        return err("Provide a NinjaOne API capability or resource to search.")
+    hits = IDX.search(query, max(1, min(12, int(a.get("limit", 8)))))
+    return "\n".join(describe(o) for o in hits) or err("No matching API operation. Try the resource name, action, or common synonym.")
+
+
+def _automation_operation(operation_id):
+    operation = OPS.get(operation_id)
+    if not operation:
+        return None
+    return operation
+
+
+def _automation_script_rows():
+    operation = _automation_operation("getAutomationScripts")
+    if not operation or operation.get("method") != "GET":
+        raise RuntimeError("The official OpenAPI catalog does not contain the automation script catalog GET operation.")
+    # Script eligibility is security-sensitive: bypass the short GET cache.
+    _cache.clear()
+    return fetch(operation, operation["path"], {})
+
+
+def _device_script_options(device_id, language=None):
+    operation = _automation_operation("requestScriptingOptions")
+    if not operation or operation.get("method") != "GET":
+        raise RuntimeError("The official OpenAPI catalog does not contain device scripting options.")
+    path = operation["path"].replace("{id}", quote(str(device_id), safe=""))
+    query = {"lang": language} if language else {}
+    _cache.clear()
+    result = http_get(path, query)
+    if isinstance(result, dict) and isinstance(result.get("data"), dict):
+        result = result["data"]
+    if not isinstance(result, dict):
+        raise RuntimeError("NinjaOne returned an unexpected device scripting-options response.")
+    return result
+
+
+def _script_by_id(script_id):
+    matches = [
+        row for row in _automation_script_rows()
+        if isinstance(row, dict) and str(row.get("id")) == str(script_id)
+    ]
+    if len(matches) != 1:
+        raise ValueError("The script ID must match exactly one entry in the NinjaOne automation library.")
+    script = matches[0]
+    if script.get("active") is not True:
+        raise ValueError("Only active scripts from the NinjaOne automation library can be executed.")
+    return script
+
+
+def _validate_library_script_parameters(script, parameters, options, run_as):
+    if not isinstance(parameters, dict):
+        return None, ["Parameters must be supplied as a name/value object; arbitrary script text is not accepted."]
+    declared = {str(name).casefold(): str(name) for name in (script.get("scriptParameters") or [])}
+    variables = script.get("scriptVariables") or []
+    for variable in variables:
+        if not isinstance(variable, dict):
+            continue
+        for key in (variable.get("id"), variable.get("name")):
+            if key:
+                declared.setdefault(str(key).casefold(), str(key))
+    supplied = {}
+    errors = []
+    for key, value in parameters.items():
+        canonical = declared.get(str(key).casefold())
+        if not canonical:
+            errors.append(f"Unknown script parameter '{key}'. Only parameters declared by the library script are accepted.")
+            continue
+        if isinstance(value, (dict, list)) or value is None:
+            errors.append(f"Parameter '{key}' must have a scalar value.")
+            continue
+        rendered = str(value)
+        if any(char in rendered for char in ("\\r", "\\n", "\\x00")):
+            errors.append(f"Parameter '{key}' contains a prohibited control character.")
+            continue
+        supplied[canonical] = rendered
+
+    for variable in variables:
+        if not isinstance(variable, dict) or variable.get("required") is not True:
+            continue
+        if variable.get("defaultValue") not in (None, ""):
+            continue
+        names = [str(x) for x in (variable.get("id"), variable.get("name")) if x]
+        if names and not any(name in supplied for name in names):
+            errors.append(f"Required script variable '{names[0]}' has no supplied value or default.")
+
+    parameter_string = " ".join(
+        f"{key}={json.dumps(value, ensure_ascii=False) if re.search(r'\\s', value) or any(ch in value for ch in ';&|<>') else value}"
+        for key, value in supplied.items()
+    )
+
+    if run_as:
+        credentials = options.get("credentials") or {}
+        allowed_run_as = {str(value) for value in (credentials.get("roles") or [])}
+        allowed_run_as.update(
+            str(item.get("id")) for item in (credentials.get("credentials") or [])
+            if isinstance(item, dict) and item.get("id") is not None
+        )
+        if str(run_as) not in allowed_run_as:
+            errors.append("run_as must exactly match a role or credential identifier returned by this device's scripting options.")
+    return parameter_string, errors
+
+
+def t_list_automation_scripts(a):
+    try:
+        operation = _automation_operation("getAutomationScripts")
+        if not operation:
+            return err("The automation script catalog is unavailable in the loaded OpenAPI specification.")
+        query = {"lang": str(a["language"]).strip()} if a.get("language") else {}
+        rows = _automation_script_rows() if not query else fetch(operation, operation["path"], query)
+        needle = str(a.get("query", "")).strip().casefold()
+        if needle:
+            rows = [row for row in rows if needle in " ".join(str(row.get(key, "")) for key in ("name", "description", "language")).casefold()]
+        output = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            output.append({key: row.get(key) for key in (
+                "id", "name", "description", "active", "language", "architecture",
+                "operatingSystems", "scriptParameters", "scriptVariables",
+            ) if key in row})
+        return json.dumps({
+            "total": len(output),
+            "scripts": output[:max(1, min(100, int(a.get("limit", 30))))],
+            "note": "Library discovery only. This tool never retrieves script source or executes a script.",
+        }, default=str)
+    except Exception as exc:
+        return err(f"Could not list NinjaOne automation scripts: {type(exc).__name__}: {exc}")
+
+
+def t_device_scripting_options(a):
+    try:
+        device_id = int(a.get("device_id"))
+        if device_id <= 0:
+            return err("device_id must be a positive NinjaOne device ID.")
+        options = _device_script_options(device_id, a.get("language"))
+        scripts = options.get("scripts") or []
+        credentials = options.get("credentials") or {}
+        return json.dumps({
+            "device_id": device_id,
+            "scripts": [
+                {key: item.get(key) for key in (
+                    "type", "id", "uid", "name", "language", "description",
+                    "architecture", "categoryId",
+                ) if key in item}
+                for item in scripts if isinstance(item, dict)
+            ],
+            "credential_roles": credentials.get("roles") or [],
+            "credential_options": [
+                {key: item.get(key) for key in ("id", "name", "type") if key in item}
+                for item in (credentials.get("credentials") or []) if isinstance(item, dict)
+            ],
+            "note": "Device compatibility discovery only. No script is executed.",
+        }, default=str)
+    except (TypeError, ValueError) as exc:
+        return err(f"Invalid device ID or scripting option: {exc}")
+    except Exception as exc:
+        return err(f"Could not retrieve device scripting options: {type(exc).__name__}: {exc}")
+
+
+def t_run_library_script(a):
+    """Prepare an approval-gated run of an active script already in the NinjaOne library."""
+    try:
+        device_id = int(a.get("device_id"))
+        script_id = int(a.get("script_id"))
+        if device_id <= 0 or script_id <= 0:
+            return err("device_id and script_id must be positive NinjaOne IDs.")
+        script = _script_by_id(script_id)
+        options = _device_script_options(device_id, script.get("language"))
+        compatible = [
+            item for item in (options.get("scripts") or [])
+            if isinstance(item, dict)
+            and item.get("type") == "SCRIPT"
+            and str(item.get("id")) == str(script_id)
+        ]
+        if len(compatible) != 1:
+            return err("This active library script is not available for the selected device. Check device OS, architecture, and language compatibility.")
+        parameters = a.get("parameters") or {}
+        parameter_string, errors = _validate_library_script_parameters(
+            script, parameters, options, a.get("run_as")
+        )
+        if errors:
+            return json.dumps({"error": "Library script validation failed", "details": errors})
+        operation = _automation_operation("runScriptOnDevice")
+        if not operation or operation.get("method") != "POST":
+            return err("The official OpenAPI catalog does not contain the script execution operation.")
+        body = {"type": "SCRIPT", "id": script_id, "parameters": parameter_string}
+        if a.get("run_as"):
+            body["runAs"] = str(a["run_as"])
+        validation = _argument_errors(operation, {"path_params": {"id": device_id}, "body": body})
+        if validation:
+            return json.dumps({"error": "NinjaOne script request validation failed", "details": validation})
+        path = operation["path"].replace("{id}", quote(str(device_id), safe=""))
+        approval_operation = dict(operation)
+        approval_operation["summary"] = f"Run approved library script '{script.get('name') or script_id}' on device {device_id}"
+        return _prepare_mutation(approval_operation, path, {}, body, {})
+    except (TypeError, ValueError) as exc:
+        return err(f"Library script request rejected: {exc}")
+    except Exception as exc:
+        return err(f"Could not prepare library script execution: {type(exc).__name__}: {exc}")
 
 
 def t_search_fields(a):
@@ -861,17 +1060,50 @@ def execute_pending_action(action_id, session_id):
         _pending_actions.pop(action_id, None)
 
     try:
+        if action.get("operation_id") == "runScriptOnDevice":
+            body = action.get("body") or {}
+            match = re.fullmatch(r"/v2/device/(\\d+)/script/run", str(action.get("path", "")))
+            if (
+                not match or body.get("type") != "SCRIPT"
+                or not isinstance(body.get("id"), int)
+                or set(body) - {"type", "id", "parameters", "runAs"}
+            ):
+                return {"ok": False, "error": "Blocked script execution: approval payload is not a library-script request."}
+            script = _script_by_id(body["id"])
+            options = _device_script_options(int(match.group(1)), script.get("language"))
+            compatible = [
+                item for item in (options.get("scripts") or [])
+                if isinstance(item, dict) and item.get("type") == "SCRIPT"
+                and str(item.get("id")) == str(body["id"])
+            ]
+            if len(compatible) != 1:
+                return {"ok": False, "error": "Blocked script execution: the approved library script is no longer available for this device."}
+            supplied_parameters = {}
+            raw_parameters = str(body.get("parameters") or "")
+            if raw_parameters:
+                # The preparation path already validates declared parameter names.
+                # Reject control characters again at the final execution boundary.
+                if any(char in raw_parameters for char in ("\\r", "\\n", "\\x00")):
+                    return {"ok": False, "error": "Blocked script execution: parameters contain prohibited control characters."}
+            if body.get("runAs"):
+                _, run_as_errors = _validate_library_script_parameters(script, {}, options, body.get("runAs"))
+                if run_as_errors:
+                    return {"ok": False, "error": "Blocked script execution: " + "; ".join(run_as_errors)}
         result = http_request(
             action["method"], action["path"], action["query"], action["body"],
             action["media_type"], action.get("headers"), approved=True
         )
-        return {
+        response = {
             "ok": True,
             "operation_id": action["operation_id"],
             "method": action["method"],
             "path": action["path"],
             "result": result,
         }
+        if action.get("operation_id") == "runScriptOnDevice":
+            response["execution_status"] = "submitted"
+            response["message"] = "NinjaOne accepted the script-run request. This confirms submission, not successful script completion; verify the device job/activity result separately."
+        return response
     except requests.HTTPError as exc:
         response = exc.response
         return {"ok": False, "error": f"NinjaOne HTTP {response.status_code}: {response.text[:3000]}"}
@@ -951,6 +1183,8 @@ def fetch_cursor_post(op, path, query, body, headers):
 
 def t_call(a):
     op = OPS.get(a.get("operation_id", ""))
+    if op and op.get("id") == "runScriptOnDevice":
+        return err("Direct script-run API calls are blocked. Use run_library_script, which verifies an active NinjaOne library script and device compatibility before preparing approval.")
     if not op:
         sug = "; ".join(o["id"] for o in IDX.search(a.get("operation_id", ""), 5))
         return err(f"Unknown operation_id. Likely matches: {sug or 'none'}. Use search_api.")
@@ -1117,6 +1351,9 @@ DISPATCH = {
     "inspect_api": t_inspect,
     "call_api": t_call,
     "resolve_entity": t_resolve,
+    "list_automation_scripts": t_list_automation_scripts,
+    "get_device_scripting_options": t_device_scripting_options,
+    "run_library_script": t_run_library_script,
 }
 
 TOOLS = [
@@ -1162,6 +1399,30 @@ TOOLS = [
             "name": {"type": "string"}
         }, "required": ["kind", "name"]}}},
     {"type": "function", "function": {
+        "name": "list_automation_scripts",
+        "description": "Search the existing NinjaOne automation library by name, description, or language. Returns library metadata and declared parameters only; never returns script source and never executes anything.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string"},
+            "language": {"type": "string"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100}
+        }}}},
+    {"type": "function", "function": {
+        "name": "get_device_scripting_options",
+        "description": "List scripts and built-in actions actually available for a specific NinjaOne device, including compatibility metadata and permitted run-as credentials. Read-only discovery; does not execute scripts.",
+        "parameters": {"type": "object", "properties": {
+            "device_id": {"type": "integer", "minimum": 1},
+            "language": {"type": "string"}
+        }, "required": ["device_id"]}}},
+    {"type": "function", "function": {
+        "name": "run_library_script",
+        "description": "Prepare an approval-gated run of an ACTIVE custom script already present in the NinjaOne automation library. Requires exact device_id and script_id; verifies the script is available on that device. Accepts only declared name/value parameters and an optional run_as returned by device scripting options. Never accepts PowerShell, shell, source code, commands, or arbitrary script text. The user must approve the prepared request before execution.",
+        "parameters": {"type": "object", "properties": {
+            "device_id": {"type": "integer", "minimum": 1},
+            "script_id": {"type": "integer", "minimum": 1},
+            "parameters": {"type": "object", "additionalProperties": {"type": ["string", "number", "integer", "boolean"]}},
+            "run_as": {"type": "string"}
+        }, "required": ["device_id", "script_id"]}}},
+    {"type": "function", "function": {
         "name": "call_api",
         "description": "Execute validated GET and explicitly read-only POST queries immediately. For state-changing POST, PUT or PATCH this ONLY prepares a request for explicit user approval in the chat UI; it never executes the mutation. DELETE and explicit delete actions are blocked. Use inspect_api first for write schemas.",
         "parameters": {"type": "object", "properties": {
@@ -1195,14 +1456,18 @@ for _tool_name, _handler in DISPATCH.items():
         description=_tool_schema.get("description", _tool_name),
         handler=_handler,
         input_schema=_tool_schema.get("parameters", {}),
-        read_only=_tool_name != "call_api",
-        concurrent_safe=_tool_name in {"search_api", "search_fields", "inspect_schema", "inspect_api", "resolve_entity"},
+        read_only=_tool_name not in {"call_api", "run_library_script"},
+        concurrent_safe=_tool_name in {"search_api", "search_fields", "inspect_schema", "inspect_api", "resolve_entity", "list_automation_scripts", "get_device_scripting_options"},
         category="ninjaone",
         result_kind=("records" if _tool_name in {"call_api", "resolve_entity"} else "schema"),
     ))
 
 NINJA_AGENTS = AgentRegistry(default_agent="general")
-_COMMON_NINJA_TOOLS = frozenset(DISPATCH)
+_AUTOMATION_ONLY_TOOLS = frozenset({
+    "list_automation_scripts", "get_device_scripting_options", "run_library_script",
+})
+_COMMON_NINJA_TOOLS = frozenset(DISPATCH) - _AUTOMATION_ONLY_TOOLS
+_AUTOMATION_TOOLS = _COMMON_NINJA_TOOLS | _AUTOMATION_ONLY_TOOLS
 NINJA_AGENTS.register(AgentDefinition(
     name="inventory", description="Device, organization and inventory specialist",
     instructions="Focus on inventory scope, complete pagination, organization boundaries, device identity and current live fields.",
@@ -1235,9 +1500,18 @@ NINJA_AGENTS.register(AgentDefinition(
 ))
 NINJA_AGENTS.register(AgentDefinition(
     name="automation", description="Scripts and automation specialist",
-    instructions="Inspect the exact script or automation operation before use. Script execution and other side effects require explicit approval.",
-    keywords=("script", "scripts", "automation", "execute", "run script", "job", "jobs"),
-    allowed_tools=_COMMON_NINJA_TOOLS, max_iterations=40, read_only=False,
+    instructions=(
+        "Use only scripts already present and active in the NinjaOne automation library. "
+        "Discover scripts with list_automation_scripts, then verify device compatibility with "
+        "get_device_scripting_options. Prepare execution only with run_library_script and the "
+        "shared explicit approval workflow. Never generate, accept, or execute arbitrary "
+        "PowerShell, shell, batch, JavaScript, or other source code. Never use generic call_api "
+        "for runScriptOnDevice. Supply only declared script parameters; do not invent values. "
+        "A successful run request means submitted, not completed; verify execution through "
+        "documented job/activity evidence before reporting success."
+    ),
+    keywords=("script", "scripts", "automation", "execute", "run script", "job", "jobs", "powershell", "shell"),
+    allowed_tools=_AUTOMATION_TOOLS, max_iterations=24, read_only=False,
 ))
 NINJA_AGENTS.register(AgentDefinition(
     name="general", description="General NinjaOne API specialist",
