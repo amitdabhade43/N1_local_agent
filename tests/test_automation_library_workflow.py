@@ -1,5 +1,6 @@
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import ninja_agent as core
@@ -269,6 +270,13 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             }))
         self.assertFalse(result["verified"])
         self.assertEqual(result["verification"], "not_found_in_recent_activity_window")
+
+    def test_approval_ui_does_not_label_script_submission_as_completed(self):
+        html = Path(core.__file__).with_name("static").joinpath("index.html").read_text(encoding="utf-8")
+        self.assertIn("Script execution requested", html)
+        self.assertIn("SUBMITTED", html)
+        self.assertIn("evidence_backed:!scriptSubmitted", html)
+        self.assertIn("completeness:scriptSubmitted?'partial':'verified'", html)
 
 
 if __name__ == "__main__":
