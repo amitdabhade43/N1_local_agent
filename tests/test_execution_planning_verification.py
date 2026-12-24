@@ -60,6 +60,47 @@ def test_verifier_accepts_complete_call_api_result():
     assert "pagination_complete" in result["checks"]
 
 
+def test_verifier_accepts_complete_automation_script_catalog():
+    result = ninja_agent.verify_tool_result(
+        "list_automation_scripts",
+        json.dumps({
+            "total": 81,
+            "returned": 81,
+            "scripts": [{"id": 1, "name": "Reboot"}],
+            "truncated": False,
+            "catalog_complete": True,
+        }),
+    )
+
+    assert result["status"] == "verified"
+    assert "scripts_array_present" in result["checks"]
+    assert "catalog_completeness" in result["checks"]
+
+
+def test_verifier_marks_incomplete_automation_script_catalog_partial():
+    result = ninja_agent.verify_tool_result(
+        "list_automation_scripts",
+        json.dumps({
+            "total": 81,
+            "returned": 25,
+            "scripts": [{"id": 1, "name": "Reboot"}],
+            "truncated": False,
+            "catalog_complete": False,
+            "catalog_note": "Only one API page was returned.",
+        }),
+    )
+
+    assert result["status"] == "partial"
+    assert "one API page" in result["note"]
+
+
+def test_automation_script_tool_is_registered_as_live_records():
+    definition = ninja_agent.NINJA_TOOL_REGISTRY.get("list_automation_scripts")
+
+    assert definition is not None
+    assert definition.result_kind == "records"
+
+
 def test_verifier_marks_partial_results_instead_of_complete():
     result = ninja_agent.verify_tool_result(
         "call_api",
@@ -99,6 +140,24 @@ def test_native_result_success_uses_shared_verification():
     ) is True
     assert ninja_native._native_tool_result_succeeded("call_api", "null") is False
 
+
+
+def test_native_verified_read_guard_accepts_automation_catalog():
+    output = json.dumps({
+        "total": 81,
+        "returned": 81,
+        "scripts": [{"id": 1, "name": "Reboot"}],
+        "truncated": False,
+        "catalog_complete": True,
+    })
+    assert ninja_native._native_tool_result_succeeded(
+        "list_automation_scripts", output
+    ) is True
+    assert ninja_native._has_verified_read_result([{
+        "kind": "result",
+        "tool": "list_automation_scripts",
+        "success": True,
+    }]) is True
 
 
 def test_native_fast_path_publishes_execution_events_live(monkeypatch):
