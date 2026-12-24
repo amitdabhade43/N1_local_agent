@@ -142,6 +142,34 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertNotIn("scriptSource", json.dumps(result))
         self.assertIn("never retrieves script source", result["note"])
 
+    def test_script_discovery_defaults_to_full_catalog_and_uses_real_metadata_filters(self):
+        rows = [
+            dict(self.script, id=index, name=f"Inventory script {index}",
+                 operatingSystems=["Windows"] if index % 2 else ["Linux"],
+                 architecture=["x64"], createdOn=1739212666.936035)
+            for index in range(1, 82)
+        ]
+        with patch.object(core, "_automation_script_rows", return_value=rows):
+            all_scripts = json.loads(core.t_list_automation_scripts({}))
+            windows = json.loads(core.t_list_automation_scripts({"operating_system": "Windows", "architecture": "x64"}))
+            inactive = json.loads(core.t_list_automation_scripts({"active": False}))
+        self.assertEqual(all_scripts["total"], 81)
+        self.assertEqual(all_scripts["returned"], 81)
+        self.assertFalse(all_scripts["truncated"])
+        self.assertEqual(len(all_scripts["scripts"]), 81)
+        self.assertNotIn("category", json.dumps(all_scripts).casefold())
+        self.assertEqual(windows["total"], 41)
+        self.assertTrue(all(row["operatingSystems"] == ["Windows"] for row in windows["scripts"]))
+        self.assertEqual(inactive["total"], 0)
+
+    def test_script_discovery_honors_explicit_limit_and_reports_truncation(self):
+        rows = [dict(self.script, id=index) for index in range(1, 12)]
+        with patch.object(core, "_automation_script_rows", return_value=rows):
+            result = json.loads(core.t_list_automation_scripts({"limit": 10}))
+        self.assertEqual(result["total"], 11)
+        self.assertEqual(result["returned"], 10)
+        self.assertTrue(result["truncated"])
+
     def test_script_run_is_prepared_for_approval_and_uses_only_library_metadata(self):
         with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
             core, "_device_script_options", return_value=self.options
