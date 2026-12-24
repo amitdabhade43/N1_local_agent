@@ -1957,7 +1957,7 @@ async def agui_run(req: AgUiRunRequest):
                                                name=name, description="Bounded specialist task"))
                 elif kind == "task_completed":
                     publish(agui_runtime.event("SUBAGENT_FINISHED", subagent_run_id=task_id,
-                                               result=_agui_safe_value(item.get("result"))))
+                                               result=_agui_safe_value(item.get("result") or item.get("result_summary"))))
                 else:
                     publish(agui_runtime.event("SUBAGENT_ERROR", subagent_run_id=task_id,
                                                message=str(item.get("error") or "Specialist task failed")[:500]))
