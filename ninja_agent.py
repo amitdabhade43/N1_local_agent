@@ -2759,7 +2759,10 @@ def recipe_person_device_access(q):
             row = next((item for item in devices if isinstance(item, dict)
                         and str(item.get("id")) == str(device_id)), None)
             name_value = row_name(row) if row else "device details unavailable"
-            lines.append(f"{index}. {name_value} (ID {device_id})")
+            dns_value = str(row.get("dnsName") or "not available") if row else "not available"
+            lines.append(
+                f"{index}. Device ID: {device_id} | Device Name: {name_value} | DNS Name: {dns_value}"
+            )
         sections = []
         for offset in range(0, len(lines), 20):
             batch = lines[offset:offset + 20]
