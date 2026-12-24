@@ -374,3 +374,45 @@ def test_access_clarification_expires_instead_of_reusing_stale_candidates():
     }
     assert ninja_native._resume_access_clarification(session_id, "admin@example.test") is None
     assert session_id not in ninja_native._pending_access_clarifications
+
+
+def test_device_access_first_clarification_resumes_exact_email_candidate():
+    history = [
+        {"role": "user", "content": "add device access VM-68B761 to Rene"},
+        {"role": "assistant", "content": (
+            'Multiple NinjaOne people records matched "Rene".\n'
+            'Which user should receive the device access for "VM-68B761"?\n'
+            '1. Rene Piuk <rene.one@example.com> (end-user ID 8152)\n'
+            '2. Rene Piuk <rene.two@example.com> (technician ID 42)\n'
+            'No change has been prepared.'
+        )},
+    ]
+
+    resumed, clarification = ninja_native._resolve_device_access_clarification(
+        "rene.one@example.com", history
+    )
+
+    assert clarification is None
+    assert resumed == "add VM-68B761 to Rene Piuk <rene.one@example.com> for device access"
+
+
+def test_device_access_first_clarification_rejects_unlisted_email():
+    history = [
+        {"role": "user", "content": "add device access VM-68B761 to Rene"},
+        {"role": "assistant", "content": (
+            'Which user should receive the device access for "VM-68B761"?\n'
+            '1. Rene Piuk <rene.one@example.com> (end-user ID 8152)\n'
+            '2. Rene Piuk <rene.two@example.com> (technician ID 42)\n'
+            'No change has been prepared.'
+        )},
+    ]
+
+    resumed, clarification = ninja_native._resolve_device_access_clarification(
+        "rene.typo@example.com", history
+    )
+
+    assert resumed is None
+    assert clarification is not None
+    assert "rene.one@example.com" in clarification
+    assert "rene.two@example.com" in clarification
+    assert "No change has been prepared" in clarification
