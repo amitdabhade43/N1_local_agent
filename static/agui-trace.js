@@ -62,11 +62,21 @@
         const s = tools.get(e.toolCallId); if (!s) return;
         let a = {}; try { a = JSON.parse(e.delta); } catch {}
         if (s.tool === "search_api") s.name.textContent = "Searched the API reference";
-        else if (a.operation_id) s.name.textContent = humanize(a.operation_id);
+        else if (a.method && a.method !== "GET") s.write = a.method + " " + a.path;
+        else if (a.operation_id) {
+          s.name.textContent = humanize(a.operation_id);
+          if (/^(patch|post|put|create|update|assign|add|set)/i.test(a.operation_id)) {
+            s.write = s.name.textContent.replace(/^(Patch|Post|Put) /, "");
+          }
+        }
         label.textContent = s.name.textContent;
       } else if (e.type === "TOOL_CALL_RESULT") {
         const s = tools.get(e.toolCallId); if (!s) return;
-        const ok = !/^\s*\{\s*"(error|detail)"|"ok":\s*false/.test(e.content || "");
+        let ok = !/^\s*\{\s*"(error|detail)"|"ok":\s*false/.test(e.content || "");
+        if (s.write) {
+          ok = /"approval_required":\s*true/.test(e.content || "");
+          s.name.textContent = (ok ? "Prepared change: " : "Change not prepared: ") + s.write;
+        }
         if (s.tool !== "search_api") lookups++;
         if (!ok) failed++;
         finish(s, ok); tools.delete(e.toolCallId); label.textContent = "Reviewing results";

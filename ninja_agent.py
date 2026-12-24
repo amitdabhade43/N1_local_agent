@@ -2269,6 +2269,19 @@ def recipe_add_device_access(q):
             f"{system_access.group('user')} for device access"
         )
 
+    # "add device access <device> to <user>"
+    access_first = re.match(
+        r"^(?:please\s+)?(?:add|grant|give|provide)\s+device\s+access\s+"
+        r"(?:of\s+|for\s+)?(?P<device>[A-Za-z0-9][A-Za-z0-9._-]*)\s+"
+        r"to\s+(?P<user>.+?)\s*$",
+        text, re.I,
+    )
+    if access_first and not multi:
+        text = (
+            f"add {access_first.group('device')} to "
+            f"{access_first.group('user')} for device access"
+        )
+
     person_first = re.search(
         r"^(?:please\s+)?(?:add|grant|give|provide)\s+(?P<user>.+?)\s+"
         r"(?:device\s+)?access\s+to\s+"
@@ -2365,7 +2378,10 @@ def recipe_add_device_access(q):
             flags=re.I,
         ).strip()
         user_label = user_label.strip().strip(" .")
-        email_match = re.search(r"<\s*([^<>@\s]+@[^<>\s]+)\s*>", user_label)
+        email_match = (
+            re.search(r"<\s*([^<>@\s]+@[^<>\s]+)\s*>", user_label)
+            or re.fullmatch(r"([^<>@\s]+@[^<>@\s]+\.[^<>@\s]+)", user_label)
+        )
         email = email_match.group(1).strip().lower() if email_match else ""
         user_name = re.sub(r"<[^<>]*>", "", user_label).strip(" \t<>")
         if not device_label or (not user_name and not email):
