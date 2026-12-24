@@ -107,6 +107,26 @@ def _tool_call_fingerprint(tool_name, arguments):
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _tool_operation_key(tool_name, arguments):
+    """Identify an operation independent of generated labels and pagination arguments."""
+    args = arguments if isinstance(arguments, dict) else {}
+    if tool_name == "call_api":
+        operation = core.OPS.get(str(args.get("operation_id") or "")) or {}
+        if operation:
+            return (
+                "api",
+                str(operation.get("method", "")).upper(),
+                str(operation.get("path", "")),
+            )
+    if tool_name == "resolve_entity":
+        return (
+            tool_name,
+            str(args.get("kind", "")).strip().casefold(),
+            str(args.get("name", "")).strip().casefold(),
+        )
+    return (tool_name, json.dumps(args, sort_keys=True, separators=(",", ":"), default=str))
+
+
 def _resume_access_clarification(session_id, reply):
     """Resume only an exact email choice from this session's pending candidates."""
     pending = _pending_access_clarifications.get(session_id)
@@ -930,6 +950,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
         max_seconds = 180.0
     run_started = time.monotonic()
     tool_fingerprints = {}
+    failed_operations = set()
     called = nudged = False
     repeat_blocked = False
     steps_text = 0
@@ -957,17 +978,20 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 tool_started = time.perf_counter()
                 record_activity({"kind": "call", "tool": tc[0], "arguments": tc[1]})
                 fingerprint = _tool_call_fingerprint(tc[0], tc[1])
+                operation_key = _tool_operation_key(tc[0], tc[1])
                 tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
-                if tool_fingerprints[fingerprint] > 1:
+                if operation_key in failed_operations or tool_fingerprints[fingerprint] > 1:
                     repeat_blocked = True
-                    out = core.err("Repeated identical tool call blocked by loop protection. The request was stopped to avoid repeating the same API operation.")
+                    out = core.err("Repeated or previously failed operation blocked by loop protection. Retry in a new request after checking the operation and its arguments.")
                     record_activity({"kind": "policy", "stage": "loop_guard",
-                                     "message": f"Blocked repeated identical call to {tc[0]}."})
+                                     "message": f"Blocked repeated/failed operation {tc[0]}."})
                 else:
                     out = core.exec_tool(tc[0], tc[1], allowed=specialist.allowed_tools)
                 emit(f'Received a response from {tc[0]}.', 'result')
                 result_event = {"kind": "result", "tool": tc[0], "result": out[:2500]}
                 result_ok = _native_tool_result_succeeded(tc[0], out)
+                if result_ok is False:
+                    failed_operations.add(operation_key)
                 if result_ok is True:
                     ui_evidence = _ui_evidence_for_tool(tc[0], out)
                     if ui_evidence:
@@ -1090,12 +1114,13 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             tool_started = time.perf_counter()
             record_activity({"kind": "call", "tool": tool_name, "arguments": args})
             fingerprint = _tool_call_fingerprint(tc.function.name, args)
+            operation_key = _tool_operation_key(tc.function.name, args)
             tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
-            if tool_fingerprints[fingerprint] > 1:
+            if operation_key in failed_operations or tool_fingerprints[fingerprint] > 1:
                 repeat_blocked = True
-                out = core.err("Repeated identical tool call blocked by loop protection. The request was stopped to avoid repeating the same API operation.")
+                out = core.err("Repeated or previously failed operation blocked by loop protection. Retry in a new request after checking the operation and its arguments.")
                 record_activity({"kind": "policy", "stage": "loop_guard",
-                                 "message": f"Blocked repeated identical call to {tc.function.name}."})
+                                 "message": f"Blocked repeated/failed operation {tc.function.name}."})
             elif tc.id in parallel_read_results:
                 out, parallel_elapsed_ms = parallel_read_results[tc.id]
                 tool_started = time.perf_counter() - (parallel_elapsed_ms / 1000)
@@ -1106,6 +1131,8 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             emit(f"Received a response from {tc.function.name}.", "result")
             result_event = {"kind": "result", "tool": tc.function.name, "result": out[:2500]}
             result_ok = _native_tool_result_succeeded(tc.function.name, out)
+            if result_ok is False:
+                failed_operations.add(operation_key)
             if result_ok is True:
                 ui_evidence = _ui_evidence_for_tool(tc.function.name, out)
                 if ui_evidence:
