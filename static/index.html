@@ -104,7 +104,6 @@ small{color:var(--muted)}
 </div>
 <script src="/static/agui-ui.js"></script>
 <script src="/static/agui-trace.js"></script>
-<script src="/static/agui-approval.js"></script>
 <script>
 const chat=document.getElementById('chat'), message=document.getElementById('message');
 const model=document.getElementById('model'), provider=document.getElementById('provider'), imageInput=document.getElementById('image');
@@ -159,7 +158,77 @@ function approvalSummary(action){
  return action.summary||('Review the '+method+' request below before execution.');
 }
 function renderApprovalCard(parent,action){
- window.NinjaApproval.render(parent,action,sessionId,approvalSummary(action));
+ const card=document.createElement('section');card.className='approval-card';
+ const heading=document.createElement('div');heading.className='approval-heading';
+ const title=document.createElement('b');title.textContent='Approval required';
+ const pending=document.createElement('span');pending.className='approval-pill';pending.textContent='NOT EXECUTED';
+ heading.append(title,pending);
+ const summary=document.createElement('p');summary.className='approval-summary';summary.textContent=approvalSummary(action);
+ const endpoint=document.createElement('div');endpoint.className='approval-endpoint';endpoint.textContent=(action.method||'WRITE')+' '+(action.path||'');
+ const explanation=document.createElement('p');explanation.className='approval-explanation';
+ explanation.textContent='Review the target and exact request. Nothing will change in NinjaOne until you approve.';
+ card.append(heading,summary,endpoint,explanation);
+ const diff=document.createElement('div');diff.className='approval-details';
+ const before=document.createElement('div');before.style.marginBottom='10px';
+ const beforeLabel=document.createElement('b');beforeLabel.textContent='Before · current state';
+ const beforeValue=document.createElement('pre');beforeValue.textContent=JSON.stringify(action.before||action.current_state||action.current||null,null,2);
+ if(!action.before&&!action.current_state&&!action.current)beforeValue.textContent='Current value was not supplied by a verified API lookup. It is not inferred.';
+ before.append(beforeLabel,beforeValue);
+ const after=document.createElement('div');
+ const afterLabel=document.createElement('b');afterLabel.textContent='After · proposed change';
+ const afterValue=document.createElement('pre');afterValue.textContent=JSON.stringify(action.after||action.body||{},null,2);
+ after.append(afterLabel,afterValue);diff.append(before,after);card.append(diff);
+ const details=document.createElement('details');details.className='approval-details';
+ const summaryLine=document.createElement('summary');summaryLine.textContent='Review exact API request';
+ const pre=document.createElement('pre');pre.textContent=JSON.stringify({query:action.query,body:action.body,media_type:action.media_type,expires_in_seconds:action.expires_in_seconds},null,2);
+ details.append(summaryLine,pre);card.append(details);
+ const controls=document.createElement('div');controls.className='approval-controls';
+ const approve=document.createElement('button');approve.className='primary';approve.textContent='Approve and execute';
+ const reject=document.createElement('button');reject.className='reject';reject.textContent='Reject';
+ const status=document.createElement('div');status.className='approval-status';status.textContent='Awaiting your decision.';
+ controls.append(approve,reject);card.append(controls,status);
+ const approvalSessionId=sessionId;
+ async function submitDecision(decision){
+  approve.disabled=true;reject.disabled=true;
+  status.textContent=decision==='approve'?'Executing approved request…':'Rejecting request…';
+  try{
+   const response=await fetch('/api/actions/'+encodeURIComponent(action.action_id)+'/'+decision,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({session_id:approvalSessionId})
+   });
+   const result=await response.json();
+   if(!response.ok)throw new Error(result.detail||result.error||'Request failed');
+   const ok=decision==='approve'?!!result.ok:!!result.ok;
+   pending.textContent=decision==='approve'?(ok?'EXECUTED':'EXECUTION FAILED'):(ok?'REJECTED':'REJECTION FAILED');
+   pending.className='approval-pill '+(ok?(decision==='approve'?'success':'rejected'):'failed');
+   status.textContent=decision==='approve'
+    ?(ok?'NinjaOne confirmed the change.':'The change was not confirmed: '+(result.error||result.message||'Unknown error'))
+    :(ok?'The request was rejected.':(result.message||'Could not reject the request.'));
+   if(decision==='approve'&&ok){
+    const data=result.result&&typeof result.result==='object'?result.result:{};
+    const safeResult={status:'Confirmed',operation:approvalSummary(action),method:(action.method||'WRITE').toUpperCase(),endpoint:action.path||'NinjaOne API request'};
+    ['firstName','lastName','email','accessibleDeviceIds','assignedDeviceIds','id','deviceId','userId'].forEach(key=>{
+      const value=data[key];
+      if(value!==undefined&&value!==null&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean'||Array.isArray(value)))
+        safeResult[key]=Array.isArray(value)?value.join(', '):String(value).slice(0,300);
+    });
+    if(window.NinjaAgUi?.renderComponent){
+      window.NinjaAgUi.renderComponent(card,{
+        schema:'ninjaone.ui.v1',component:'operation_result',
+        title:'Change confirmed by NinjaOne',
+        description:'The approved request completed successfully. Values below come from the execution response and request.',
+        columns:Object.keys(safeResult),records:[safeResult],metrics:{records:1},
+        sources:['Approved NinjaOne operation'],evidence_backed:true,completeness:'verified'
+      });
+    }
+    const raw=document.createElement('details');const rawSummary=document.createElement('summary');rawSummary.textContent='View API response';
+    const rawPre=document.createElement('pre');rawPre.textContent=JSON.stringify(result,null,2);raw.append(rawSummary,rawPre);card.append(raw);
+   }else if(!ok){approve.disabled=false;reject.disabled=false;}
+  }catch(error){status.textContent='Approval request failed: '+error.message;approve.disabled=false;reject.disabled=false;}
+ }
+ approve.onclick=()=>submitDecision('approve');
+ reject.onclick=()=>submitDecision('reject');
+ parent.append(card);
 }
 function activityKey(item){try{return JSON.stringify(item)}catch{return String(item)}}
  function activityLabel(item){
