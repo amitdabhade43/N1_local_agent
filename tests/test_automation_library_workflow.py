@@ -177,11 +177,11 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             arbitrary_code = json.loads(core.t_run_library_script({
                 "device_id": 9001, "script_id": 71, "script": "Write-Host unsafe"
             }))
+            unsafe_value = json.loads(core.t_run_library_script({
+                "device_id": 9001, "script_id": 71, "parameters": {"siteName": "North Site; Write-Host unsafe"}
+            }))
         self.assertEqual(bad_parameter["error"], "Library script validation failed")
         self.assertIn("Unknown script parameter", bad_parameter["details"][0])
-        unsafe_value = json.loads(core.t_run_library_script({
-            "device_id": 9001, "script_id": 71, "parameters": {"siteName": "North Site; Write-Host unsafe"}
-        }))
         self.assertIn("cannot be safely encoded", unsafe_value["details"][0])
         self.assertIn("Unsupported script execution arguments", arbitrary_code["error"])
 
