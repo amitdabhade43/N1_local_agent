@@ -199,17 +199,20 @@ function renderApprovalCard(parent,action){
    const result=await response.json();
    if(!response.ok)throw new Error(result.detail||result.error||'Request failed');
    const ok=decision==='approve'?!!result.ok:!!result.ok;
-   pending.textContent=decision==='approve'?(ok?'EXECUTED':'EXECUTION FAILED'):(ok?'REJECTED':'REJECTION FAILED');
+   const scriptSubmitted=decision==='approve'&&result.execution_status==='submitted';
+   pending.textContent=decision==='approve()'?'':(decision==='approve'?(ok?(scriptSubmitted?'SUBMITTED':'EXECUTED'):'EXECUTION FAILED'):(ok?'REJECTED':'REJECTION FAILED'));
    pending.className='approval-pill '+(ok?(decision==='approve'?'success':'rejected'):'failed');
    status.textContent=decision==='approve'
-    ?(ok?'NinjaOne confirmed the change.':'The change was not confirmed: '+(result.error||result.message||'Unknown error'))
+    ?(ok?(scriptSubmitted?'NinjaOne accepted the script-run request. Script completion is not yet verified.':'NinjaOne confirmed the change.'):'The change was not confirmed: '+(result.error||result.message||'Unknown error'))
     :(ok?'The request was rejected.':(result.message||'Could not reject the request.'));
    if(decision==='approve'&&ok){
     card.classList.add('approval-card-complete');
-    title.textContent='Change completed';
-    explanation.textContent='NinjaOne confirmed the approved change. Technical details remain available below.';
+    title.textContent=scriptSubmitted?'Script execution requested':'Change completed';
+    explanation.textContent=scriptSubmitted
+     ?'NinjaOne accepted the request for the approved library script. This is submission only; check the device job/activity for the final result.'
+     :'NinjaOne confirmed the approved change. Technical details remain available below.';
     const data=result.result&&typeof result.result==='object'?result.result:{};
-    const safeResult={status:'Confirmed',operation:approvalSummary(action),method:(action.method||'WRITE').toUpperCase(),endpoint:action.path||'NinjaOne API request'};
+    const safeResult={status:scriptSubmitted?'Submitted':'Confirmed',operation:approvalSummary(action),method:(action.method||'WRITE').toUpperCase(),endpoint:action.path||'NinjaOne API request'};
     ['firstName','lastName','email','accessibleDeviceIds','assignedDeviceIds','id','deviceId','userId'].forEach(key=>{
       const value=data[key];
       if(value!==undefined&&value!==null&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean'||Array.isArray(value)))
@@ -218,8 +221,10 @@ function renderApprovalCard(parent,action){
     if(window.NinjaAgUi?.renderComponent){
       window.NinjaAgUi.renderComponent(card,{
         schema:'ninjaone.ui.v1',component:'operation_result',
-        title:'Change confirmed by NinjaOne',
-        description:'The approved request completed successfully. Values below come from the execution response and request.',
+        title:scriptSubmitted?'Script request accepted by NinjaOne':'Change confirmed by NinjaOne',
+        description:scriptSubmitted
+         ?'The script-run request was accepted. Script completion and exit status have not yet been verified.'
+         :'The approved request completed successfully. Values below come from the execution response and request.',
         columns:Object.keys(safeResult),records:[safeResult],metrics:{records:1},
         sources:['Approved NinjaOne operation'],evidence_backed:true,completeness:'verified'
       });
