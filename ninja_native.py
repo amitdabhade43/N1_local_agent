@@ -828,8 +828,9 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                         "ok": True, "component": component["component"],
                         "record_count": component["metrics"]["records"],
                     })
+                    evidence_label = "partially verified" if component.get("completeness") == "partial" else "verified"
                     answer = core.clean(m.content) or (
-                        f"Displayed {component['metrics']['records']} verified NinjaOne records "
+                        f"Displayed {component['metrics']['records']} {evidence_label} NinjaOne records "
                         f"in the {component['component'].replace('_', ' ')} component."
                     )
                     msgs.append({"role": "tool", "tool_call_id": tc.id, "content": tool_output})
