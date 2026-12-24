@@ -181,6 +181,7 @@ class ToolDefinition:
     read_only: bool = True
     concurrent_safe: bool = False
     category: str = "general"
+    result_kind: str = "unknown"
     lazy_loader: Callable[[], Callable[[dict[str, Any]], Any]] | None = None
 
 
