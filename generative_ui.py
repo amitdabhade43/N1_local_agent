@@ -122,6 +122,63 @@ def extract_ui_evidence(tool_name: str, raw_result: str) -> dict[str, Any] | Non
     return {"source_tool": tool_name, "records": cleaned}
 
 
+
+def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Choose a safe presentation deterministically from the request and verified evidence."""
+    if not isinstance(evidence, list) or not evidence:
+        return None
+    records = [
+        row for item in evidence if isinstance(item, dict)
+        for row in (item.get("records") if isinstance(item.get("records"), list) else [])
+        if isinstance(row, dict)
+    ][:50]
+    if not records:
+        return None
+
+    text = re.sub(r"\\s+", " ", str(question or "").casefold())
+    keys = {str(key).casefold() for row in records for key in row}
+    if any(term in text for term in ("activity", "audit", "history", "deleted", "timeline")):
+        component = "activity_timeline"
+    elif any(term in text for term in ("patch", "update compliance", "patch status")) or "patchstatus" in keys:
+        component = "patch_status"
+    elif any(term in text for term in ("health", "online", "offline", "device status")):
+        component = "health_dashboard" if keys.intersection({"status", "health", "overallstatus", "devicehealth", "state"}) else "device_table"
+    elif "access" in text and any(term in text for term in ("user", "person", "end user", "accessible")):
+        component = "user_access_matrix"
+    elif any(term in text for term in ("device", "computer", "endpoint", "workstation")) or keys.intersection({"systemname", "dnsname", "devicename"}):
+        component = "device_detail" if len(records) == 1 and any(term in text for term in ("detail", "details", "information", "info")) else "device_table"
+    elif len(records) == 1 and any(term in text for term in ("detail", "details", "information", "info")):
+        component = "device_detail"
+    else:
+        component = "generic_table"
+
+    title = "NinjaOne results"
+    if any(term in text for term in ("device", "computer", "endpoint")):
+        title = "Device results"
+    elif any(term in text for term in ("user", "person")):
+        title = "User results"
+    elif any(term in text for term in ("activity", "audit", "history", "deleted")):
+        title = "Activity and audit results"
+    elif "ticket" in text:
+        title = "Ticket results"
+
+    preferred_columns = {
+        "device_table": ("id", "deviceId", "systemName", "displayName", "dnsName", "status", "organizationName"),
+        "activity_timeline": ("activityTime", "timestamp", "activityType", "type", "message", "userName", "actor"),
+        "user_access_matrix": ("id", "name", "email", "accessibleDeviceIds", "assignedDeviceIds"),
+        "patch_status": ("id", "systemName", "status", "patchStatus", "missingPatches"),
+    }.get(component, ())
+    available = {str(key) for row in records for key in row}
+    columns = [key for key in preferred_columns if key in available][:8]
+    if not columns:
+        columns = list(dict.fromkeys(str(key) for row in records for key in row))[:6]
+    return {
+        "component": component,
+        "title": title,
+        "description": "Automatically selected from the request and verified NinjaOne data.",
+        "columns": columns,
+    }
+
 def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Validate model intent and bind it to server-collected verified evidence."""
     component = str(arguments.get("component", "")).strip()
