@@ -92,3 +92,34 @@ def test_additional_ui_components_are_allowlisted_and_evidence_bound(component):
     assert spec["component"] == component
     assert spec["records"] == [{"id": 10, "systemName": "NODE-10", "status": "ONLINE"}]
     assert spec["evidence_backed"] is True
+
+
+
+def test_choose_ui_presentation_selects_device_table_without_model_tool_call():
+    from generative_ui import choose_ui_presentation
+
+    evidence = [{"source_tool": "call_api", "records": [
+        {"id": 52, "systemName": "RENE-LAPTOP", "dnsName": "rene-laptop.example"},
+    ]}]
+    choice = choose_ui_presentation("List accessible devices for Rene", evidence)
+    assert choice["component"] == "device_table"
+    assert "systemName" in choice["columns"]
+    spec = build_ui_spec(choice, evidence)
+    assert spec["records"] == evidence[0]["records"]
+
+
+def test_choose_ui_presentation_selects_timeline_for_audit_history():
+    from generative_ui import choose_ui_presentation
+
+    evidence = [{"source_tool": "call_api", "records": [
+        {"activityTime": "2026-12-24T10:00:00Z", "activityType": "NODE_DELETED"},
+    ]}]
+    choice = choose_ui_presentation("Show device deletion audit history", evidence)
+    assert choice["component"] == "activity_timeline"
+
+
+def test_choose_ui_presentation_does_not_invent_cards_without_verified_rows():
+    from generative_ui import choose_ui_presentation
+
+    assert choose_ui_presentation("List devices", []) is None
+    assert choose_ui_presentation("List devices", [{"records": []}]) is None
