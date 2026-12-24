@@ -502,7 +502,8 @@ async def try_fast_path(session_id, content):
         raise HTTPException(status_code=502, detail=f"Native NinjaOne fast path failed: {exc}")
 
 
-def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=None):
+def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=None,
+                                parent_task_id=None, request_text=""):
     """Run a batch concurrently only when every call is a distinct documented read-only GET."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -530,6 +531,80 @@ def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=No
         fingerprints.add(fingerprint)
         prepared.append((tc, name, args))
 
+    # When the orchestrator has a real parent task and the request spans
+    # multiple domains, delegate two independent GETs to bounded read-only
+    # specialist workers. This uses the already-generated tool calls: no extra
+    # LLM inference is introduced.
+    if parent_task_id and len(prepared) == 2:
+        try:
+            team = [
+                agent for agent in core.specialists_for_request(request_text, limit=3)
+                if agent.read_only and "call_api" in agent.allowed_tools
+            ]
+            selected = []
+            used_names = set()
+            for tc, name, args in prepared:
+                operation = core.OPS.get(args.get("operation_id", "")) or {}
+                path = str(operation.get("path") or "").casefold()
+                preferred = (
+                    "access" if "access" in path else
+                    "people" if any(token in path for token in ("/user", "/users", "technician", "contact")) else
+                    "inventory" if any(token in path for token in ("/device", "/organization", "/location", "/group")) else
+                    None
+                )
+                agent = next((item for item in team
+                              if item.name not in used_names and item.name == preferred), None)
+                if agent is None:
+                    agent = next((item for item in team if item.name not in used_names), None)
+                if agent is None:
+                    selected = []
+                    break
+                selected.append((agent, tc, name, args))
+                used_names.add(agent.name)
+            if len(selected) == 2:
+                by_agent = {
+                    agent.name: (tc, name, args)
+                    for agent, tc, name, args in selected
+                }
+                jobs = [
+                    (agent, f"Execute read-only NinjaOne GET operation {args.get('operation_id', '')} "
+                            f"for {operation.get('path', 'the documented endpoint')}")
+                    for agent, tc, name, args in selected
+                    for operation in [core.OPS.get(args.get("operation_id", "")) or {}]
+                ]
+
+                def run_read_only_specialist(agent, _prompt, _context, _approval_gate):
+                    _tc, tool_name, tool_args = by_agent[agent.name]
+                    return core.exec_tool(tool_name, tool_args, allowed=agent.allowed_tools)
+
+                started = time.perf_counter()
+                delegated = core.NINJA_SUBAGENTS.run_many(
+                    jobs, run_read_only_specialist,
+                    parent_context={"request": str(request_text)[:500],
+                                    "tool_names": [name for _tc, name, _args in prepared]},
+                    parent_task_id=parent_task_id, depth=0, timeout=60.0,
+                )
+                elapsed = (time.perf_counter() - started) * 1000
+                per_call = elapsed / max(1, len(delegated))
+                results = {}
+                for (agent, tc, _name, _args), item in zip(selected, delegated):
+                    if item.get("status") == "completed":
+                        results[tc.id] = (item.get("result"), per_call)
+                    else:
+                        results[tc.id] = (
+                            core.err(item.get("error") or f"{agent.name} specialist failed."),
+                            per_call,
+                        )
+                return results
+        except Exception as exc:
+            # A failed delegation setup must not silently run a second copy of a
+            # request. Return explicit per-call failures for the orchestrator.
+            elapsed = 0.0
+            return {
+                tc.id: (core.err(f"Bounded specialist execution failed: {type(exc).__name__}: {exc}"), elapsed)
+                for tc, _name, _args in prepared
+            }
+
     started = time.perf_counter()
     results = {}
     # Keep the initial limit deliberately small for the local Foundry/API host.
@@ -545,7 +620,8 @@ def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=No
     return {tool_id: (result, per_call) for tool_id, result in results.items()}
 
 
-def _run_inner(session_id, model_id, content, base, progress=None, api_key=None, fast_path_checked=False):
+def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
+              fast_path_checked=False, parent_task_id=None):
     def emit(message, stage='working'):
         if progress:
             progress({'stage': stage, 'message': message})
@@ -789,7 +865,8 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
         # parallel GET optimization. Run NinjaOne reads first, then bind UI to them.
         ninja_tool_calls = [tc for tc in m.tool_calls if tc.function.name != "render_ninja_ui"]
         parallel_read_results = _execute_parallel_read_batch(
-            ninja_tool_calls, specialist.allowed_tools, tool_fingerprints
+            ninja_tool_calls, specialist.allowed_tools, tool_fingerprints,
+            parent_task_id=parent_task_id, request_text=q,
         )
         if parallel_read_results:
             emit(
@@ -960,7 +1037,8 @@ def _run(session_id, model_id, content, base, progress=None, api_key=None, fast_
     try:
         publish({"stage": "task_start", "message": "Agent task started"})
         result = _run_inner(
-            session_id, model_id, content, base, publish, api_key, fast_path_checked
+            session_id, model_id, content, base, publish, api_key, fast_path_checked,
+            parent_task_id=task.task_id,
         )
         core.NINJA_TASKS.complete(task.task_id, {
             "answer": result[0] if isinstance(result, tuple) else str(result)
