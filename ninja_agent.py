@@ -731,23 +731,54 @@ def _validate_library_script_parameters(script, parameters, options, run_as):
     return parameter_string, errors
 
 
+def _automation_metadata_matches(value, expected):
+    """Match a filter against scalar, list, or named metadata without inventing categories."""
+    if expected in (None, ""):
+        return True
+    wanted = str(expected).strip().casefold()
+    if isinstance(value, dict):
+        candidates = [value.get(key) for key in ("name", "value", "displayName", "id") if value.get(key) is not None]
+    elif isinstance(value, (list, tuple, set)):
+        candidates = list(value)
+    else:
+        candidates = [value]
+    return any(wanted == str(candidate).strip().casefold() for candidate in candidates if candidate is not None)
+
+
 def t_list_automation_scripts(a):
     try:
         operation = _automation_operation("getAutomationScripts")
         if not operation:
             return err("The automation script catalog is unavailable in the loaded OpenAPI specification.")
-        query = {"lang": str(a["language"]).strip()} if a.get("language") else {}
-        rows = _automation_script_rows() if not query else fetch(operation, operation["path"], query)
+
+        # Fetch the catalog once and filter against fields actually returned by NinjaOne.
+        # The AutomationScript response has no category field.
+        rows = _automation_script_rows()
         needle = str(a.get("query", "")).strip().casefold()
         if needle:
-            rows = [row for row in rows if needle in " ".join(str(row.get(key, "")) for key in ("name", "description", "language")).casefold()]
+            rows = [
+                row for row in rows if isinstance(row, dict) and needle in " ".join(
+                    str(row.get(key, "")) for key in (
+                        "name", "description", "language", "architecture", "operatingSystems",
+                    )
+                ).casefold()
+            ]
+        if a.get("language"):
+            rows = [row for row in rows if isinstance(row, dict) and _automation_metadata_matches(row.get("language"), a["language"])]
+        if a.get("operating_system"):
+            rows = [row for row in rows if isinstance(row, dict) and _automation_metadata_matches(row.get("operatingSystems"), a["operating_system"])]
+        if a.get("architecture"):
+            rows = [row for row in rows if isinstance(row, dict) and _automation_metadata_matches(row.get("architecture"), a["architecture"])]
+        if a.get("active") is not None:
+            rows = [row for row in rows if isinstance(row, dict) and row.get("active") is a["active"]]
+
         output = []
         for row in rows:
             if not isinstance(row, dict):
                 continue
             item = {key: row.get(key) for key in (
                 "id", "name", "description", "active", "language", "architecture",
-                "operatingSystems", "scriptParameters",
+                "operatingSystems", "scriptParameters", "createdOn",
             ) if key in row}
             item["scriptVariables"] = [
                 {key: variable.get(key) for key in (
@@ -756,10 +787,19 @@ def t_list_automation_scripts(a):
                 for variable in (row.get("scriptVariables") or []) if isinstance(variable, dict)
             ]
             output.append(item)
+
+        limit = max(1, min(100, int(a.get("limit", 100))))
         return json.dumps({
             "total": len(output),
-            "scripts": output[:max(1, min(100, int(a.get("limit", 30))))],
-            "note": "Library discovery only. This tool never retrieves script source or executes a script.",
+            "returned": min(len(output), limit),
+            "scripts": output[:limit],
+            "truncated": len(output) > limit,
+            "note": (
+                "Library discovery only. Results use NinjaOne response metadata "
+                "(ID, name, description, active status, language, architecture, operating systems, "
+                "parameters, variables, and createdOn). The API response does not define script categories. "
+                "This tool never retrieves script source or executes a script."
+            ),
         }, default=str)
     except Exception as exc:
         return err(f"Could not list NinjaOne automation scripts: {type(exc).__name__}: {exc}")
@@ -778,7 +818,7 @@ def t_device_scripting_options(a):
             "scripts": [
                 {key: item.get(key) for key in (
                     "type", "id", "uid", "name", "language", "description",
-                    "architecture", "categoryId",
+                    "architecture",
                 ) if key in item}
                 for item in scripts if isinstance(item, dict)
             ],
@@ -1591,11 +1631,14 @@ TOOLS = [
         }, "required": ["kind", "name"]}}},
     {"type": "function", "function": {
         "name": "list_automation_scripts",
-        "description": "Search the existing NinjaOne automation library by name, description, or language. Returns library metadata and declared parameters only; never returns script source and never executes anything.",
+        "description": "List and filter the NinjaOne automation library using fields present in its API response: name, description, active status, language, architecture, operating-system support, and declared parameters. No category field is assumed. Returns up to 100 metadata records by default (enough to return the full 81-script catalog when available); never returns script source and never executes anything.",
         "parameters": {"type": "object", "properties": {
-            "query": {"type": "string"},
+            "query": {"type": "string", "description": "Case-insensitive text search across name, description, language, architecture, and operating-system metadata."},
             "language": {"type": "string"},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 100}
+            "operating_system": {"type": "string", "description": "Exact supported operating-system value from operatingSystems."},
+            "architecture": {"type": "string", "description": "Exact supported architecture value from architecture."},
+            "active": {"type": "boolean"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}
         }}}},
     {"type": "function", "function": {
         "name": "get_device_scripting_options",
@@ -1702,7 +1745,11 @@ NINJA_AGENTS.register(AgentDefinition(
     name="automation", description="Scripts and automation specialist",
     instructions=(
         "Use only scripts already present and active in the NinjaOne automation library. "
-        "Discover scripts with list_automation_scripts, then verify device compatibility with "
+        "The AutomationScript API response has no category field; never invent, infer, or filter by categories. "
+        "Discover scripts with list_automation_scripts using name/description, language, operating_system, "
+        "architecture, or active filters. Its default limit is 100, so inspect the returned total and "
+        "truncated flag rather than assuming a 10- or 30-record page is the full catalog. "
+        "Then verify device compatibility with "
         "get_device_scripting_options. Prepare execution only with run_library_script and the "
         "shared explicit approval workflow. Never generate, accept, or execute arbitrary "
         "PowerShell, shell, batch, JavaScript, or other source code. Never use generic call_api "
