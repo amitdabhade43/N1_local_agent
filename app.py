@@ -1910,7 +1910,7 @@ async def agui_run(req: AgUiRunRequest):
                     "orchestrator": {"name": "Native orchestrator", "status": "active"},
                     "execution_mode": "shared_native_orchestrator",
                     "specialists": _agui_safe_value(plan.get("specialist_team") or []),
-                    "note": "Selected specialists contribute coordinated guidance to the shared Native run; they are not falsely represented as separately executed subagents.",
+                    "note": "The team is selected by the orchestrator. Independent read-only API lookups may be delegated to bounded child tasks; only actual delegations appear in the subagent task list.",
                 }))
                 publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_PLAN", safe_item))
             elif kind == "generative_ui":
