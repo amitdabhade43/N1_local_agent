@@ -81,8 +81,11 @@ def _resume_access_clarification(session_id, reply):
     pending = _pending_access_clarifications.get(session_id)
     if not pending:
         return None
+    if time.time() - float(pending.get("created_at", 0)) > 600:
+        _pending_access_clarifications.pop(session_id, None)
+        return None
     candidate = str(reply or "").strip().strip("<>").casefold()
-    if not re.fullmatch(r"[^<>\\s@]+@[^<>\\s@]+\\.[^<>\\s@]+", candidate):
+    if not re.fullmatch(r"[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+", candidate):
         return None
     choices = pending.get("candidates", {})
     selected = next((email for email in choices if email.casefold() == candidate), None)
@@ -808,12 +811,12 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
     if write_result:
         if "Multiple NinjaOne people records matched" in str(write_result):
             candidates = list(dict.fromkeys(re.findall(
-                r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", str(write_result), re.I
+                r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", str(write_result), re.I
             )))
             device_match = re.search(
-                r"\\bdevice\\s+access\\s+([A-Za-z0-9][A-Za-z0-9._-]*)", q, re.I
+                r"\bdevice\s+access\s+([A-Za-z0-9][A-Za-z0-9._-]*)", q, re.I
             ) or re.search(
-                r"\\baccess\\s+([A-Za-z0-9][A-Za-z0-9._-]*)\\s+to\\b", q, re.I
+                r"\baccess\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s+to\b", q, re.I
             )
             if candidates and device_match:
                 _pending_access_clarifications[session_id] = {
@@ -854,6 +857,13 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
         return fp, activity
 
     clarification_guidance = _CLARIFICATION_GUIDANCE if _has_pending_clarification(hist) else ""
+    if resumed_access:
+        clarification_guidance += (
+            "\\n\\nACCESS REQUEST CONTINUATION: This turn resumes an exact candidate selected "
+            "from the previous identity clarification. Preserve the original People, Access "
+            "and Inventory context; re-verify the exact email, end-user type and device record "
+            "before preparing the approval-only change."
+        )
     specialist = core.specialist_for_request(q)
     system = (core.SYSTEM + core.specialist_instructions(q) + core.candidates(q)
               + clarification_guidance
@@ -873,6 +883,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
     run_started = time.monotonic()
     tool_fingerprints = {}
     called = nudged = False
+    repeat_blocked = False
     steps_text = 0
     for step in range(max_steps):
         if time.monotonic() - run_started >= max_seconds:
@@ -902,7 +913,8 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 ).encode("utf-8")).hexdigest()
                 tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
                 if tool_fingerprints[fingerprint] > 1:
-                    out = core.err("Repeated identical tool call blocked by loop protection. Use the previous result or change the query.")
+                    repeat_blocked = True
+                    out = core.err("Repeated identical tool call blocked by loop protection. The request was stopped to avoid repeating the same API operation.")
                     record_activity({"kind": "policy", "stage": "loop_guard",
                                      "message": f"Blocked repeated identical call to {tc[0]}."})
                 else:
@@ -931,6 +943,9 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                     pass
                 msgs += [{"role": "assistant", "content": m.content},
                          {"role": "user", "content": core.text_call_followup(tc[0], out)}]
+                if repeat_blocked:
+                    answer = f"Stopped after the model repeated the same operation ({tc[0]}). No further duplicate API calls were made. The last operation result is shown in the execution activity."
+                    break
                 continue
             txt = core.clean(m.content)
             tool_intent = bool(re.search(
@@ -1033,7 +1048,8 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             ).encode("utf-8")).hexdigest()
             tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
             if tool_fingerprints[fingerprint] > 1:
-                out = core.err("Repeated identical tool call blocked by loop protection. Use the previous result or change the query.")
+                repeat_blocked = True
+                out = core.err("Repeated identical tool call blocked by loop protection. The request was stopped to avoid repeating the same API operation.")
                 record_activity({"kind": "policy", "stage": "loop_guard",
                                  "message": f"Blocked repeated identical call to {tc.function.name}."})
             elif tc.id in parallel_read_results:
@@ -1067,6 +1083,9 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 pass
             msgs.append({"role": "tool", "tool_call_id": tc.id, "content": out})
         if ui_rendered:
+            break
+        if repeat_blocked:
+            answer = f"Stopped after the model repeated the same operation ({tool_name}). No further duplicate API calls were made. The last operation result is shown in the execution activity."
             break
     # Deterministic fallback: every run reaches the result-to-UI decision engine.
     # Rich components are emitted only when verified read-only records exist;
