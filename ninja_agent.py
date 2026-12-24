@@ -1656,7 +1656,7 @@ for _tool_name, _handler in DISPATCH.items():
         handler=_handler,
         input_schema=_tool_schema.get("parameters", {}),
         read_only=_tool_name not in {"call_api", "run_library_script"},
-        concurrent_safe=_tool_name in {"search_api", "search_fields", "inspect_schema", "inspect_api", "resolve_entity", "list_automation_scripts", "get_device_scripting_options"},
+        concurrent_safe=_tool_name in {"search_api", "search_fields", "inspect_schema", "inspect_api", "resolve_entity", "list_automation_scripts", "get_device_scripting_options", "verify_library_script_execution"},
         category="ninjaone",
         result_kind=("records" if _tool_name in {"call_api", "resolve_entity"} else "schema"),
     ))
