@@ -85,6 +85,43 @@ Execution activity includes elapsed-time metrics for direct MCP calls, Native mo
 
 **MCP server boundary:** this repository contains the MCP client, routing and UI integration. The configured `MCP_URL` points to a separately hosted MCP server; changes here improve client-side discovery, routing and measurement, but do not change the server's own implementation or internal API pagination.
 
+## AG-UI and Generative UI
+
+The browser can use the AG-UI 1.0 event protocol through `POST /api/ag-ui/run`. The adapter wraps the existing Native or MCP execution path; it does not replace the agent runtime with LangGraph or introduce CopilotKit Intelligence.
+
+Install the official open-source Python event SDK with the normal requirements:
+
+```powershell
+.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
+```
+
+The AG-UI stream includes run/step lifecycle, tool-call lifecycle, activity snapshots, shared-state snapshots, approval notifications, and custom NinjaOne UI events. The existing `/api/chat/stream` route remains available for older clients.
+
+### Generative UI safety model
+
+The Native agent can call the presentation-only `render_ninja_ui` tool during its existing tool loop. This does not make another model request. The model selects from a fixed component catalog:
+
+- `device_table`
+- `health_dashboard`
+- `activity_timeline`
+- `patch_status`
+- `user_access_matrix`
+- `generic_table`
+
+The server ignores model-supplied row data and binds the component only to successful, verified read-tool evidence. Sensitive credential-like fields are removed, record/column counts are bounded, and the frontend uses DOM text nodes rather than evaluating HTML or JavaScript. Mutations and approval requests cannot use this presentation tool.
+
+### Multi-specialist and subagent views
+
+The UI displays the selected specialist team and labels it accurately as coordinated guidance within the shared Native orchestrator. It does not pretend that selected roles are independent subagents. When the runtime actually starts child tasks, their lifecycle is forwarded as AG-UI `SUBAGENT_STARTED`, `SUBAGENT_FINISHED` or `SUBAGENT_ERROR` events. The current specialist router still injects combined guidance; separate parallel specialist execution remains bounded and read-only and is not automatically enabled for every request.
+
+### Security and compatibility
+
+- AG-UI approval notifications display the existing pending action; they never authorize it.
+- Approve/reject continues through the existing authenticated approval endpoints and server-owned pending action.
+- DELETE remains blocked.
+- Internal chain-of-thought is not streamed. The UI receives progress, tool activity, specialist selection, verified result summaries and final responses.
+- MCP remains the tool integration layer; AG-UI remains the agent-to-frontend protocol.
+
 ## Native OpenAPI backend
 
 Set `AGENT_BACKEND=native`. The bundled `ninja_spec.json` is the source of truth for executable endpoint discovery and request validation. The bundled `ninjaOne-API-core-resources.yaml` is loaded as a supplemental schema catalog; it enriches field discovery without adding or overriding executable operations.
