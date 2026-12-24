@@ -1872,8 +1872,8 @@ def _agui_safe_text(value: Any, limit: int = 4000) -> str:
         return json.dumps(_agui_safe_value(parsed), ensure_ascii=False, default=str)[:limit]
     except (TypeError, ValueError):
         raw = re.sub(
-            r"(?i)(password|secret|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key)(\\s*[:=]\\s*)[^,;\\s]+",
-            r"\\1\\2[redacted]", raw,
+            r"(?i)(password|secret|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key)(\s*[:=]\s*)[^,;\s]+",
+            r"\1\2[redacted]", raw,
         )
         return raw[:limit]
 
