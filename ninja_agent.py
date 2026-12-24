@@ -703,7 +703,9 @@ def _validate_library_script_parameters(script, parameters, options, run_as):
                 "Use a single-token value; values with spaces or shell metacharacters are not supported."
             )
             continue
-        supplied[canonical] = rendered
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", canonical):
+            errors.append(f"Library parameter name '{canonical}' cannot be safely encoded.")
+            continue
         supplied[canonical] = rendered
 
     for variable in variables:
