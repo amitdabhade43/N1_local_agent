@@ -1,0 +1,58 @@
+import json
+
+from generative_ui import UI_COMPONENTS, build_ui_spec, extract_ui_evidence
+
+
+def test_extract_ui_evidence_accepts_only_verified_read_tool_names():
+    raw = json.dumps({"ok": True, "data": [
+        {"id": 7, "systemName": "LAPTOP-7", "status": "HEALTHY"},
+    ]})
+    assert extract_ui_evidence("call_api", raw)["records"][0]["systemName"] == "LAPTOP-7"
+    assert extract_ui_evidence("inspect_api", raw) is None
+
+
+def test_extract_ui_evidence_removes_credential_fields_and_bounds_rows():
+    raw = json.dumps({"rows": [
+        {"id": 1, "name": "Device A", "accessToken": "should-not-leak",
+         "nested": {"password": "hidden"}},
+    ]})
+    evidence = extract_ui_evidence("call_api", raw)
+    assert evidence is not None
+    assert evidence["records"] == [{"id": 1, "name": "Device A"}]
+
+
+def test_ui_spec_uses_server_evidence_not_model_supplied_records():
+    evidence = [{
+        "source_tool": "call_api",
+        "records": [
+            {"id": 1, "systemName": "NODE-1", "status": "HEALTHY"},
+            {"id": 2, "systemName": "NODE-2", "status": "OFFLINE"},
+        ],
+    }]
+    spec = build_ui_spec({
+        "component": "device_table",
+        "title": "Device inventory",
+        "columns": ["systemName", "status", "nonexistent"],
+        "records": [{"systemName": "MODEL-INVENTED"}],
+    }, evidence)
+    assert spec["schema"] == "ninjaone.ui.v1"
+    assert spec["evidence_backed"] is True
+    assert spec["columns"] == ["systemName", "status"]
+    assert [row["systemName"] for row in spec["records"]] == ["NODE-1", "NODE-2"]
+    assert spec["metrics"]["status_counts"] == {"HEALTHY": 1, "OFFLINE": 1}
+
+
+def test_ui_spec_rejects_unknown_component_and_missing_evidence():
+    assert "device_table" in UI_COMPONENTS
+    assert build_ui_spec({"component": "arbitrary_html", "title": "x"}, [{"records": [{"x": 1}]}]) is None
+    assert build_ui_spec({"component": "device_table", "title": "x"}, []) is None
+
+
+def test_ui_spec_caps_records_and_columns():
+    rows = [{"field_" + str(i): i for i in range(12)} for _ in range(80)]
+    spec = build_ui_spec(
+        {"component": "generic_table", "title": "Bounded", "columns": list(rows[0])},
+        [{"source_tool": "call_api", "records": rows}],
+    )
+    assert len(spec["records"]) == 50
+    assert len(spec["columns"]) == 8
