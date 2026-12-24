@@ -1414,8 +1414,6 @@ def build_execution_plan(question, history=None):
 
 def verify_tool_result(tool_name, output):
     """Independently validate the result envelope and completeness markers for live-data tools."""
-    if tool_name not in {"call_api", "resolve_entity"}:
-        return {"status": "not_applicable", "checks": [], "note": "Tool does not return a NinjaOne live-data envelope."}
     try:
         parsed = json.loads(output or "")
     except (TypeError, ValueError):
@@ -1426,19 +1424,17 @@ def verify_tool_result(tool_name, output):
         return {"status": "failed", "checks": ["no_api_or_validation_error"], "note": str(parsed["error"])[:500]}
     if parsed.get("approval_required"):
         return {"status": "prepared", "checks": ["approval_payload_present"], "note": "Mutation prepared; not executed."}
-    if tool_name == "resolve_entity":
-        if not isinstance(parsed.get("matches"), list):
-            return {"status": "failed", "checks": ["matches_array_present"], "note": "Resolver response has no matches array."}
+    if isinstance(parsed.get("matches"), list):
         if parsed.get("partial"):
-            return {"status": "partial", "checks": ["matches_array_present", "pagination_complete"], "note": parsed.get("pagination_note", "Resolver result is partial.")}
-        return {"status": "verified", "checks": ["valid_json", "matches_array_present", "pagination_complete"], "note": f'{parsed.get("total_matches", len(parsed["matches"]))} matching record(s) in the returned complete result.'}
+            return {"status": "partial", "checks": ["matches_array_present", "pagination_complete"], "note": parsed.get("pagination_note", "Tool result is partial.")}
+        return {"status": "verified", "checks": ["valid_json", "matches_array_present", "pagination_complete"], "note": f'{parsed.get("total_matches", len(parsed["matches"]))} matching record(s) in the returned result.'}
     if parsed.get("partial"):
         return {"status": "partial", "checks": ["valid_json", "pagination_complete"], "note": parsed.get("pagination_note") or parsed.get("count_scope") or "API result is partial."}
     if parsed.get("truncated"):
         return {"status": "partial", "checks": ["valid_json", "display_complete"], "note": str(parsed["truncated"])}
     if "count" in parsed or isinstance(parsed.get("rows"), list) or "groups" in parsed:
-        return {"status": "verified", "checks": ["valid_json", "result_shape", "pagination_complete"], "note": "API result envelope is valid and no partial-result marker was returned."}
-    return {"status": "verified", "checks": ["valid_json", "result_object"], "note": "API result envelope is valid; semantic correctness still depends on matching the requested fields and filters."}
+        return {"status": "verified", "checks": ["valid_json", "result_shape", "pagination_complete"], "note": "Structured result is valid and no partial-result marker was returned."}
+    return {"status": "verified", "checks": ["valid_json", "result_object"], "note": "Structured result is valid; semantic correctness still depends on matching the requested fields and filters."}
 
 
 PLAN = re.compile(r"(?m)^\s*\d+[.)]\s")  # numbered list = the model is describing a plan
