@@ -162,6 +162,14 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertTrue(all(row["operatingSystems"] == ["Windows"] for row in windows["scripts"]))
         self.assertEqual(inactive["total"], 0)
 
+    def test_script_discovery_reports_when_api_pagination_is_not_proven_complete(self):
+        rows = core.FetchRows([dict(self.script)], complete=False, note="Only the returned page is available.")
+        with patch.object(core, "_automation_script_rows", return_value=rows):
+            result = json.loads(core.t_list_automation_scripts({}))
+        self.assertFalse(result["catalog_complete"])
+        self.assertEqual(result["catalog_note"], "Only the returned page is available.")
+        self.assertEqual(result["total"], 1)
+
     def test_script_discovery_honors_explicit_limit_and_reports_truncation(self):
         rows = [dict(self.script, id=index) for index in range(1, 12)]
         with patch.object(core, "_automation_script_rows", return_value=rows):
