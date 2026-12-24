@@ -118,7 +118,7 @@
   function renderComponent(parent, spec) {
     style();
     if (!parent || !spec || spec.schema !== "ninjaone.ui.v1") return;
-    const allowed = new Set(["device_table","health_dashboard","activity_timeline","patch_status","user_access_matrix","generic_table","device_detail","relationship_graph","investigation_report"]);
+    const allowed = new Set(["device_table","health_dashboard","activity_timeline","patch_status","user_access_matrix","generic_table","device_detail","relationship_graph","investigation_report","operation_result"]);
     if (!allowed.has(spec.component) || !Array.isArray(spec.records)) return;
     const columns = Array.isArray(spec.columns) ? spec.columns.slice(0,8) : [];
     const records = spec.records.slice(0,50);
@@ -136,7 +136,17 @@
       Object.entries(metrics.status_counts).slice(0,4).forEach(([key,value])=>metricGrid.append(metricCard(key,value)));
     }
     body.append(metricGrid);
-    if (spec.component === "device_detail") {
+    if (spec.component === "operation_result") {
+      const result = records[0] || {};
+      const status = String(result.status || "Confirmed");
+      const panel = el("div","ninja-genui-status");
+      panel.append(el("b","",status));
+      if (spec.description) panel.append(el("p","ninja-genui-desc",spec.description));
+      Object.entries(result).filter(([key])=>key!=="status").slice(0,12).forEach(([key,value])=>{
+        panel.append(el("div","ninja-subagent-row",key.replaceAll("_"," ")+": "+esc(value)));
+      });
+      body.append(panel);
+    } else if (spec.component === "device_detail") {
       records.forEach(record=>{const detail=el("div","ninja-genui-metric");Object.entries(record||{}).slice(0,16).forEach(([key,value])=>{const line=el("div","",key+": "+esc(value));line.style.padding="4px 0";detail.append(line)});body.append(detail);});
     } else if (spec.component === "relationship_graph") {
       const graph=el("div","ninja-genui-status");
