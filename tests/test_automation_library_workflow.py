@@ -49,6 +49,31 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
                         }}}},
                     }
                 },
+                "/v2/device/{id}/activities": {
+                    "get": {
+                        "operationId": "getDeviceActivities",
+                        "summary": "Device activities",
+                        "parameters": [{"name": "id", "in": "path", "required": True,
+                                        "schema": {"type": "integer"}}],
+                        "responses": {"200": {"content": {"application/json": {
+                            "schema": {"type": "object", "properties": {
+                                "activities": {"type": "array", "items": {"type": "object",
+                                    "properties": {
+                                        "id": {"type": "integer"},
+                                        "activityTime": {"type": "number"},
+                                        "deviceId": {"type": "integer"},
+                                        "activityType": {"type": "string"},
+                                        "statusCode": {"type": "string"},
+                                        "activityResult": {"type": "string"},
+                                        "sourceName": {"type": "string"},
+                                        "subject": {"type": "string"},
+                                        "message": {"type": "string"},
+                                        "seriesUid": {"type": "string"},
+                                    }}
+                            }}
+                        }}}},
+                    }
+                },
                 "/v2/device/{id}/script/run": {
                     "post": {
                         "operationId": "runScriptOnDevice",
