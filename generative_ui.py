@@ -94,8 +94,17 @@ def _find_rows(value: Any, depth: int = 0) -> list[dict[str, Any]]:
     return []
 
 
-def extract_ui_evidence(tool_name: str, raw_result: str) -> dict[str, Any] | None:
-    """Extract bounded display rows from a verified read-tool response."""
+def extract_ui_evidence(
+    tool_name: str, raw_result: str, *, result_kind: str = "unknown"
+) -> dict[str, Any] | None:
+    """Extract rows only when the tool registry declares a live-record result.
+
+    Tool names are not a trust boundary: arbitrary API/MCP tools can provide
+    records, while schema/documentation tools must declare a non-record kind.
+    Unknown provenance fails closed and remains ordinary text.
+    """
+    if result_kind != "records":
+        return None
     try:
         payload = json.loads(raw_result)
     except (TypeError, ValueError):
