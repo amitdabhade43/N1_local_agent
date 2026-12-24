@@ -837,6 +837,86 @@ def t_run_library_script(a):
         return err(f"Could not prepare library script execution: {type(exc).__name__}: {exc}")
 
 
+def t_verify_library_script_execution(a):
+    """Inspect recent device scripting activities; never equate submission with completion."""
+    try:
+        device_id = int(a.get("device_id"))
+        if device_id <= 0:
+            return err("device_id must be a positive NinjaOne device ID.")
+        script_name = str(a.get("script_name", "")).strip()
+        if not script_name:
+            return err("Provide the exact script name from the NinjaOne library.")
+        operation = _automation_operation("getDeviceActivities")
+        if not operation or operation.get("method") != "GET":
+            return err("The OpenAPI catalog does not contain device activity history.")
+        path = operation["path"].replace("{id}", quote(str(device_id), safe=""))
+        query = {"activityType": "SCRIPTING", "pageSize": 200}
+        if a.get("since"):
+            query["startTime"] = str(a["since"])
+        _cache.clear()
+        result = http_get(path, query)
+        if isinstance(result, dict) and isinstance(result.get("data"), dict):
+            result = result["data"]
+        activities = result.get("activities", []) if isinstance(result, dict) else (
+            result if isinstance(result, list) else []
+        )
+        needle = script_name.casefold()
+        matches = []
+        for activity in activities:
+            if not isinstance(activity, dict):
+                continue
+            searchable = " ".join(str(activity.get(key, "")) for key in (
+                "sourceName", "subject", "message", "type",
+            )).casefold()
+            if needle in searchable:
+                matches.append(activity)
+        matches.sort(key=lambda item: float(item.get("activityTime") or 0), reverse=True)
+        if not matches:
+            return json.dumps({
+                "device_id": device_id,
+                "script_name": script_name,
+                "verification": "not_found_in_recent_activity_window",
+                "verified": False,
+                "activities_checked": len(activities),
+                "note": "No matching SCRIPTING activity was found in the returned activity window. This does not prove the script did not run; widen the time range or inspect NinjaOne directly.",
+            })
+        latest = matches[0]
+        activity_result = str(latest.get("activityResult") or "").upper()
+        status_code = str(latest.get("statusCode") or "").upper()
+        if activity_result == "SUCCESS":
+            verification = "completed_successfully"
+            verified = True
+        elif activity_result == "FAILURE":
+            verification = "completed_with_failure"
+            verified = True
+        elif activity_result == "UNCOMPLETED":
+            verification = "incomplete"
+            verified = True
+        elif status_code in {"START_REQUESTED", "STARTED", "IN_PROCESS", "QUEUED", "TRIGGERED"}:
+            verification = "in_progress"
+            verified = False
+        else:
+            verification = "activity_found_result_unknown"
+            verified = False
+        fields = (
+            "id", "activityTime", "deviceId", "activityType", "statusCode",
+            "activityResult", "sourceName", "subject", "message", "seriesUid",
+        )
+        return json.dumps({
+            "device_id": device_id,
+            "script_name": script_name,
+            "verification": verification,
+            "verified": verified,
+            "latest_activity": {key: latest.get(key) for key in fields if key in latest},
+            "matching_activity_count": len(matches),
+            "note": "Verification is based on NinjaOne device activity fields. A missing match is inconclusive; a SUCCESS/FAILURE activity result is the strongest available completion evidence.",
+        }, default=str)
+    except (TypeError, ValueError) as exc:
+        return err(f"Invalid script verification request: {exc}")
+    except Exception as exc:
+        return err(f"Could not verify script execution: {type(exc).__name__}: {exc}")
+
+
 def t_search_fields(a):
     """Search every field in component schemas and operation request/response contracts."""
     query = str(a.get("query", "")).strip()
@@ -1423,6 +1503,7 @@ DISPATCH = {
     "list_automation_scripts": t_list_automation_scripts,
     "get_device_scripting_options": t_device_scripting_options,
     "run_library_script": t_run_library_script,
+    "verify_library_script_execution": t_verify_library_script_execution,
 }
 
 TOOLS = [
@@ -1492,6 +1573,14 @@ TOOLS = [
             "run_as": {"type": "string"}
         }, "required": ["device_id", "script_id"]}}},
     {"type": "function", "function": {
+        "name": "verify_library_script_execution",
+        "description": "Check recent NinjaOne SCRIPTING activities for a specific device and exact approved library script name. Reports SUCCESS, FAILURE, IN_PROGRESS, or inconclusive evidence; does not run or retry scripts.",
+        "parameters": {"type": "object", "properties": {
+            "device_id": {"type": "integer", "minimum": 1},
+            "script_name": {"type": "string"},
+            "since": {"type": "string"}
+        }, "required": ["device_id", "script_name"]}}},
+    {"type": "function", "function": {
         "name": "call_api",
         "description": "Execute validated GET and explicitly read-only POST queries immediately. For state-changing POST, PUT or PATCH this ONLY prepares a request for explicit user approval in the chat UI; it never executes the mutation. DELETE and explicit delete actions are blocked. Use inspect_api first for write schemas.",
         "parameters": {"type": "object", "properties": {
@@ -1533,7 +1622,8 @@ for _tool_name, _handler in DISPATCH.items():
 
 NINJA_AGENTS = AgentRegistry(default_agent="general")
 _AUTOMATION_ONLY_TOOLS = frozenset({
-    "list_automation_scripts", "get_device_scripting_options", "run_library_script",
+    "list_automation_scripts", "get_device_scripting_options",
+    "run_library_script", "verify_library_script_execution",
 })
 _COMMON_NINJA_TOOLS = frozenset(DISPATCH) - _AUTOMATION_ONLY_TOOLS
 _AUTOMATION_TOOLS = _COMMON_NINJA_TOOLS | _AUTOMATION_ONLY_TOOLS
@@ -1576,8 +1666,9 @@ NINJA_AGENTS.register(AgentDefinition(
         "shared explicit approval workflow. Never generate, accept, or execute arbitrary "
         "PowerShell, shell, batch, JavaScript, or other source code. Never use generic call_api "
         "for runScriptOnDevice. Supply only declared script parameters; do not invent values. "
-        "A successful run request means submitted, not completed; verify execution through "
-        "documented job/activity evidence before reporting success."
+        "A successful run request means submitted, not completed; use "
+        "verify_library_script_execution and require a documented SUCCESS/FAILURE activity result "
+        "before reporting completion."
     ),
     keywords=("script", "scripts", "automation", "execute", "run script", "job", "jobs", "powershell", "shell"),
     allowed_tools=_AUTOMATION_TOOLS, max_iterations=24, read_only=False,
