@@ -3,7 +3,8 @@
 (() => {
   "use strict";
   const esc = value => value == null ? "" : String(value);
-  const subagentNames = new Map();\n  function renderTask(parent, task) {
+  const subagentNames = new Map();
+  function renderTask(parent, task) {
     style();
     let wrap=parent.querySelector(".ninja-subagents");
     if(!wrap){wrap=el("section","ninja-subagents");wrap.append(el("div","ninja-team-head","Agent collaboration · parent and child tasks"));parent.append(wrap);}
