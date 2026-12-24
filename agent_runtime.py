@@ -572,19 +572,23 @@ class SubagentManager:
             self.tasks.start(task.task_id)
         context = self.sanitize_context(parent_context or {}, self.context_allowlist)
         self.events.publish(RuntimeEvent("task_started", task.task_id, stage="subagent",
-                                         message=f"{agent.name} started"))
+                                         message=f"{agent.name} started",
+                                         data={"parent_task_id": parent_task_id, "prompt": prompt[:500],
+                                               "dependencies": []}))
         try:
             result = runner(agent, prompt, context, approval_gate)
             self.tasks.complete(task.task_id, result)
             self.events.publish(RuntimeEvent("task_completed", task.task_id, stage="subagent",
                                              message=f"{agent.name} completed",
-                                             data={"result_summary": str(result)[:500]}))
+                                             data={"result_summary": str(result)[:500], "parent_task_id": parent_task_id,
+                                                   "dependencies": []}))
             return result
         except Exception as exc:
             self.tasks.fail(task.task_id, str(exc))
             self.events.publish(RuntimeEvent("task_failed", task.task_id, stage="subagent",
                                              message=f"{agent.name} failed",
-                                             data={"error": str(exc)[:500]}))
+                                             data={"error": str(exc)[:500], "parent_task_id": parent_task_id,
+                                                   "dependencies": []}))
             raise
 
     def run_many(self, jobs: list[tuple[AgentDefinition, str]],
