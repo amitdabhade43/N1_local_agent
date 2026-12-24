@@ -926,7 +926,14 @@ def _run(session_id, model_id, content, base, progress=None, api_key=None, fast_
     core.NINJA_TASKS.start(task.task_id)
 
     def forward_event(event):
-        if progress and event.task_id == task.task_id:
+        if not progress:
+            return
+        tracked = core.NINJA_TASKS.get(event.task_id)
+        # Forward root events and true child-task events. The AG-UI adapter turns
+        # only child task lifecycle events into SUBAGENT_* protocol events.
+        if event.task_id == task.task_id or (
+            tracked is not None and tracked.parent_task_id == task.task_id
+        ):
             progress(event.to_dict())
 
     unsubscribe = core.NINJA_EVENT_BUS.subscribe(forward_event)
