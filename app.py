@@ -1928,7 +1928,7 @@ async def agui_run(req: AgUiRunRequest):
                 tool_id = str(uuid.uuid4())
                 tool_calls_by_name.setdefault(tool_name, []).append(tool_id)
                 publish(agui_runtime.event("TOOL_CALL_START", tool_call_id=tool_id,
-                                           tool_call_name=tool_name, parent_message_id=message_id))
+                                           tool_call_name=tool_name))
                 args = json.dumps(_agui_safe_value(item.get("arguments") or {}), ensure_ascii=False)
                 publish(agui_runtime.event("TOOL_CALL_ARGS", tool_call_id=tool_id, delta=args or "{}"))
                 publish(agui_runtime.event("TOOL_CALL_END", tool_call_id=tool_id))
@@ -1941,7 +1941,7 @@ async def agui_run(req: AgUiRunRequest):
                 ids = tool_calls_by_name.get(tool_name) or []
                 if ids:
                     publish(agui_runtime.event(
-                        "TOOL_CALL_RESULT", message_id=message_id, tool_call_id=ids.pop(0),
+                        "TOOL_CALL_RESULT", message_id=str(uuid.uuid4()), tool_call_id=ids.pop(0),
                         content=_agui_safe_text(item.get("result"), 4000), role="tool",
                     ))
                 publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_TOOL_RESULT", {
