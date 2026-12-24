@@ -18,6 +18,9 @@ UI_COMPONENTS = frozenset({
     "patch_status",
     "user_access_matrix",
     "generic_table",
+    "device_detail",
+    "relationship_graph",
+    "investigation_report",
 })
 
 SENSITIVE_KEYS = frozenset({
