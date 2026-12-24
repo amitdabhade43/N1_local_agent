@@ -74,3 +74,19 @@ def test_ui_spec_marks_partial_evidence():
           "records": [{"systemName": "NODE-1", "status": "ONLINE"}]}],
     )
     assert spec["completeness"] == "partial"
+
+
+
+@pytest.mark.parametrize("component", [
+    "device_detail", "relationship_graph", "investigation_report",
+])
+def test_additional_ui_components_are_allowlisted_and_evidence_bound(component):
+    evidence = [{
+        "source_tool": "call_api",
+        "records": [{"id": 10, "systemName": "NODE-10", "status": "ONLINE"}],
+    }]
+    spec = build_ui_spec({"component": component, "title": "Verified evidence"}, evidence)
+    assert spec is not None
+    assert spec["component"] == component
+    assert spec["records"] == [{"id": 10, "systemName": "NODE-10", "status": "ONLINE"}]
+    assert spec["evidence_backed"] is True
