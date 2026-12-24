@@ -103,6 +103,7 @@ small{color:var(--muted)}
 </main>
 </div>
 <script src="/static/agui-ui.js"></script>
+<script src="/static/agui-trace.js"></script>
 <script>
 const chat=document.getElementById('chat'), message=document.getElementById('message');
 const model=document.getElementById('model'), provider=document.getElementById('provider'), imageInput=document.getElementById('image');
@@ -347,6 +348,7 @@ async function send(){
    const response=await fetch('/api/ag-ui/run',{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({threadId:sessionId||undefined,session_id:sessionId,runId:aguiRunId,provider:provider.value,model:model.value,messages:[{id:'user-'+aguiRunId,role:'user',content:text}]})});
    if(!response.ok){let detail='Request failed';try{const err=await response.json();detail=err.detail||detail}catch{}throw new Error(detail)}
    if(!response.body)throw new Error('Streaming response is not supported by this browser.');
+   progress.remove();const trace=window.NinjaTrace.create(body);
    const answerNode=document.createElement('div');answerNode.className='message-body';body.append(answerNode);
    const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',completed=false,finalText='';
    while(true){
@@ -355,22 +357,14 @@ async function send(){
     for(const frame of frames){
      const line=frame.split(/\r?\n/).find(x=>x.startsWith('data: '));if(!line)continue;
      const event=JSON.parse(line.slice(6));
-     if(event.type==='RUN_STARTED'){window.NinjaAgUi?.reset();showProgress('AG-UI run started.','running');}
-     else if(event.type==='STEP_STARTED')showProgress('Started '+event.stepName+'.','running');
-     else if(event.type==='ACTIVITY_SNAPSHOT'){
-      const content=event.content||{};
-      showProgress(content.message||content.kind||event.activityType||'Agent activity',content.stage||'activity');
-     }else if(event.type==='TOOL_CALL_START')showProgress('Calling '+(event.toolCallName||'NinjaOne tool'),'tool');
-     else if(event.type==='TOOL_CALL_RESULT')showProgress('Received result from tool call.','result');
+     trace.handle(event);
+     if(event.type==='RUN_STARTED')window.NinjaAgUi?.reset();
      else if(event.type==='CUSTOM'){
-      if(event.name==='ninja.specialist_team')window.NinjaAgUi?.renderTeam(body,event.value);
+      if(event.name==='ninja.specialist_team')window.NinjaAgUi?.renderTeam(trace.extra,event.value);
       else if(event.name==='ninja.generative_ui')window.NinjaAgUi?.renderComponent(body,event.value);
-       else if(event.name==='ninja.subagent_task')window.NinjaAgUi?.renderTask(body,event.value);
-      else if(event.name==='ninja.performance')window.NinjaAgUi?.renderPerformance(body,event.value);
-       else if(event.name==='ninja.approval')showProgress('Approval request prepared; no change executed.','approval',{activity_event:{kind:'approval_required',action:event.value}});
-     }else if(event.type==='SUBAGENT_STARTED'||event.type==='SUBAGENT_FINISHED'||event.type==='SUBAGENT_ERROR'){
-      window.NinjaAgUi?.renderSubagent(body,event);
-      showProgress((event.name||'Specialist')+' '+(event.type==='SUBAGENT_STARTED'?'started':event.type==='SUBAGENT_FINISHED'?'completed':'failed'),'subagent');
+      else if(event.name==='ninja.subagent_task')window.NinjaAgUi?.renderTask(trace.extra,event.value);
+      else if(event.name==='ninja.performance')window.NinjaAgUi?.renderPerformance(trace.extra,event.value);
+      else if(event.name==='ninja.approval')showProgress('Approval request prepared; no change executed.','approval',{activity_event:{kind:'approval_required',action:event.value}});
      }else if(event.type==='TEXT_MESSAGE_CONTENT'){
       finalText+=event.delta||'';answerNode.textContent=finalText;
      }else if(event.type==='RUN_ERROR')throw new Error(event.message||'AG-UI run failed');
@@ -378,9 +372,6 @@ async function send(){
       completed=true;sessionId=event.result?.session_id||sessionId;
       if(!finalText)finalText=event.result?.answer||'';
       answerNode.textContent=finalText;
-      const timeline=document.createElement('details');timeline.className='tools';timeline.open=false;
-      const timelineTitle=document.createElement('summary');timelineTitle.textContent='AG-UI execution timeline ('+progress.children.length+' events)';timeline.append(timelineTitle,progress);
-      body.append(timeline);
      }
     }
    }
