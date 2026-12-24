@@ -294,3 +294,39 @@ def test_structured_result_requests_bypass_text_only_fast_path():
     assert ninja_native._prefer_generative_ui_request("How many devices are offline?")
     assert not ninja_native._prefer_generative_ui_request("Hello, how are you?")
     assert not ninja_native._prefer_generative_ui_request("Add device 8152 to Rene")
+
+
+def test_access_clarification_resumes_only_exact_candidate_email():
+    session_id = "clarification-exact"
+    ninja_native._pending_access_clarifications[session_id] = {
+        "device": "VM-68B761",
+        "candidates": {"person.one@example.test": True, "person.two@example.test": True},
+        "created_at": ninja_native.time.time(),
+    }
+    resumed = ninja_native._resume_access_clarification(session_id, "PERSON.ONE@example.test")
+    assert resumed == "add VM-68B761 to <person.one@example.test> for device access"
+    assert session_id not in ninja_native._pending_access_clarifications
+
+
+def test_access_clarification_rejects_email_not_in_exact_candidate_set():
+    session_id = "clarification-mismatch"
+    ninja_native._pending_access_clarifications[session_id] = {
+        "device": "VM-68B761",
+        "candidates": {"admin@example.test": True, "other@example.test": True},
+        "created_at": ninja_native.time.time(),
+    }
+    answer = ninja_native._resume_access_clarification(session_id, "admin2@example.test")
+    assert answer.startswith("Identity choice required:")
+    assert "admin@example.test" in answer
+    assert session_id in ninja_native._pending_access_clarifications
+
+
+def test_access_clarification_does_not_route_free_text_as_a_new_request():
+    session_id = "clarification-free-text"
+    ninja_native._pending_access_clarifications[session_id] = {
+        "device": "VM-68B761",
+        "candidates": {"admin@example.test": True},
+        "created_at": ninja_native.time.time(),
+    }
+    answer = ninja_native._resume_access_clarification(session_id, "Rene please")
+    assert answer.startswith("Identity choice required:")
