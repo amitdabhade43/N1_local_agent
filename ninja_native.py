@@ -51,18 +51,18 @@ def _requires_ninjaone_tool(content):
 
 def _prefer_generative_ui_request(content):
     """Route structured NinjaOne result requests through evidence-backed UI rendering."""
-    text = re.sub(r"\\s+", " ", str(content or "").strip().casefold())
+    text = re.sub(r"\s+", " ", str(content or "").strip().casefold())
     if not text or _is_mutation_request(text):
         return False
     has_resource = bool(re.search(
-        r"\\b(?:devices?|computers?|end[\\s-]?users?|users?|technicians?|tickets?|"
-        r"activities|activity|patches|organizations?|locations?|alerts?|scripts?)\\b",
+        r"\b(?:devices?|computers?|end[\s-]?users?|users?|technicians?|tickets?|"
+        r"activities|activity|patches|organizations?|locations?|alerts?|scripts?)\b",
         text,
     ))
     has_result_intent = bool(re.search(
-        r"\\b(?:list|show|display|get|retrieve|fetch|find|search|details?|"
+        r"\b(?:list|show|display|get|retrieve|fetch|find|search|details?|"
         r"history|audit|timeline|status|health|online|offline|count|how many|"
-        r"accessible|assigned|latest|newest|most recent)\\b",
+        r"accessible|assigned|latest|newest|most recent)\b",
         text,
     ))
     return has_resource and has_result_intent
