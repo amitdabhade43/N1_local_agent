@@ -224,15 +224,15 @@ class Index:
             # Intent-aware boosts resolve common near-duplicate API operations.
             query_text = str(q or "").casefold()
             operation_id = str(operation_id)
-            if re.search(r"\b(?:run|execute|launch|invoke)\\b.*\\b(?:script|automation)\\b", query_text):
+            if re.search(r"\b(?:run|execute|launch|invoke)\b.*\b(?:script|automation)\b", query_text):
                 score += {
                     "runScriptOnDevice": 6.0,
                     "requestScriptingOptions": 3.5,
                     "getAutomationScripts": 2.5,
                 }.get(operation_id, 0.0)
-            elif re.search(r"\b(?:find|search|list|show)\\b.*\\b(?:script|automation)\\b", query_text):
+            elif re.search(r"\b(?:find|search|list|show)\b.*\b(?:script|automation)\b", query_text):
                 score += 5.0 if operation_id == "getAutomationScripts" else 0.0
-            if re.search(r"\b(?:available|compatible|options)\\b.*\\b(?:script|device)\\b", query_text):
+            if re.search(r"\b(?:available|compatible|options)\b.*\b(?:script|device)\b", query_text):
                 score += 5.0 if operation_id == "requestScriptingOptions" else 0.0
             if score > 0:
                 out.append((score, operation))
