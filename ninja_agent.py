@@ -754,6 +754,8 @@ def t_list_automation_scripts(a):
         # Fetch the catalog once and filter against fields actually returned by NinjaOne.
         # The AutomationScript response has no category field.
         rows = _automation_script_rows()
+        catalog_complete = getattr(rows, "complete", True)
+        catalog_note = getattr(rows, "note", "")
         needle = str(a.get("query", "")).strip().casefold()
         if needle:
             rows = [
@@ -794,6 +796,8 @@ def t_list_automation_scripts(a):
             "returned": min(len(output), limit),
             "scripts": output[:limit],
             "truncated": len(output) > limit,
+            "catalog_complete": catalog_complete,
+            "catalog_note": catalog_note or None,
             "note": (
                 "Library discovery only. Results use NinjaOne response metadata "
                 "(ID, name, description, active status, language, architecture, operating systems, "
