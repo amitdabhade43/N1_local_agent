@@ -8,6 +8,7 @@ Keeps the UI contract of app.py: returns (answer, activity) where activity is a 
 Reuses the spec index, tools and fast path from ninja_agent.py.
 """
 import asyncio, hashlib, json, os, re, time
+from dataclasses import replace as dc_replace
 from agent_runtime import RuntimeEvent
 
 import requests
@@ -539,7 +540,7 @@ def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=No
         try:
             team = [
                 agent for agent in core.specialists_for_request(request_text, limit=3)
-                if agent.read_only and "call_api" in agent.allowed_tools
+                if "call_api" in agent.allowed_tools
             ]
             selected = []
             used_names = set()
@@ -561,7 +562,12 @@ def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=No
                     # vice versa) merely to fill the fan-out slots.
                     selected = []
                     break
-                selected.append((agent, tc, name, args))
+                # Scope even normally write-capable roles to a read-only
+                # call_api capability for this already-validated GET task.
+                safe_agent = dc_replace(
+                    agent, read_only=True, allowed_tools=frozenset({"call_api"})
+                )
+                selected.append((safe_agent, tc, name, args))
                 used_names.add(agent.name)
             if len(selected) == 2:
                 by_agent = {
