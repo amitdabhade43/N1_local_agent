@@ -182,6 +182,9 @@ SYN = {
     "threat": "antivirus",
     "case": "ticket", "tickets": "ticket", "invoice": "billing",
     "automation": "script", "run": "execute script",
+    "powershell": "script", "pwsh": "script", "ps1": "script",
+    "bash": "shell script", "sh": "shell script", "library": "automation script",
+    "execute": "run", "launch": "run", "invoke": "run",
 }
 
 
@@ -218,23 +221,74 @@ class Index:
             score -= 0.15 * operation["path"].count("/") + (
                 0.5 if "{" in operation["path"] and not detail else 0
             )
+            # Intent-aware boosts resolve common near-duplicate API operations.
+            query_text = str(q or "").casefold()
+            operation_id = str(operation_id)
+            if re.search(r"\\b(?:run|execute|launch|invoke)\\b.*\\b(?:script|automation)\\b", query_text):
+                score += {
+                    "runScriptOnDevice": 6.0,
+                    "requestScriptingOptions": 3.5,
+                    "getAutomationScripts": 2.5,
+                }.get(operation_id, 0.0)
+            elif re.search(r"\\b(?:find|search|list|show)\\b.*\\b(?:script|automation)\\b", query_text):
+                score += 5.0 if operation_id == "getAutomationScripts" else 0.0
+            if re.search(r"\\b(?:available|compatible|options)\\b.*\\b(?:script|device)\\b", query_text):
+                score += 5.0 if operation_id == "requestScriptingOptions" else 0.0
             if score > 0:
                 out.append((score, operation))
-        out.sort(key=lambda item: -item[0])
+        out.sort(key=lambda item: (-item[0], item[1].get("id", "")))
         return out[:max(1, int(k))]
 
     def search(self, q, k=5):
         return [operation for _score, operation in self.search_scored(q, k)]
 def describe(o):
-    ps = ", ".join(f'{p["name"]}({p["in"]}{",req" if p["required"] else ""})' for p in o["params"])
+    def compact_schema_fields(schema, limit=10):
+        if not isinstance(schema, dict):
+            return []
+        properties = schema.get("properties") or {}
+        return [
+            f"{name}{'*' if name in (schema.get('required') or []) else ''}"
+            + (f": {str(prop.get('description', '')).strip()[:90]}" if prop.get("description") else "")
+            for name, prop in list(properties.items())[:limit]
+            if isinstance(prop, dict)
+        ]
+
+    params = []
+    for parameter in o.get("params", []):
+        label = f'{parameter["name"]}({parameter["in"]}{",req" if parameter["required"] else ""})'
+        schema = parameter.get("schema") or {}
+        if schema.get("enum"):
+            label += f' enum={schema["enum"][:8]}'
+        if parameter.get("description"):
+            label += f' - {str(parameter["description"]).strip()[:100]}'
+        params.append(label)
     body = o.get("request_body") or {}
     body_hint = ""
     if body:
         schema = body.get("schema") or {}
         required = schema.get("required", []) if isinstance(schema, dict) else []
-        body_hint = f' | body: {body.get("media_type") or "unknown"}; required fields: {required}'
+        body_fields = compact_schema_fields(schema)
+        body_hint = (
+            f' | body: {body.get("media_type") or "unknown"}'
+            f'; required={required}; fields={body_fields}'
+        )
+    response_fields = []
+    for response in (o.get("responses") or {}).values():
+        if not isinstance(response, dict):
+            continue
+        schema = ((response.get("content") or {}).get("application/json") or {}).get("schema") or {}
+        response_fields = compact_schema_fields(schema)
+        if response_fields:
+            break
+    response_hint = f' | response fields: {response_fields}' if response_fields else ""
+    description = str(o.get("description") or "").strip()
+    description_hint = f' | {description[:220]}' if description else ""
     access = "read-only" if o.get("read_only") else "approval-gated write"
-    return f'{o["id"]}: {o["method"]} {o["path"]} - {o["summary"]} [{access}] | params: {ps or "none"}{body_hint}'
+    deprecated = " | DEPRECATED" if o.get("deprecated") else ""
+    return (
+        f'{o["id"]}: {o["method"]} {o["path"]} - {o["summary"]} [{access}{deprecated}]'
+        f' | params: {"; ".join(params) or "none"}{body_hint}{response_hint}{description_hint}'
+    )
 
 
 # ---------------------------------------------------------------- HTTP
