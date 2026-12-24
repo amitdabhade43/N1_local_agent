@@ -55,13 +55,19 @@ def _prefer_generative_ui_request(content):
     text = re.sub(r"\s+", " ", str(content or "").strip().casefold())
     if not text or _is_mutation_request(text):
         return False
-    # Simple count requests are cheaper and clearer through deterministic
-    # recipes; collection/detail requests continue to the evidence-backed UI path.
-    if re.search(r"\b(?:count|how many|total|number of)\b", text) and not re.search(
+    # Plain totals can use deterministic recipes. Counts filtered by a
+    # state/health qualifier need live records and the structured evidence path.
+    count_request = bool(re.search(r"\b(?:count|how many|total|number of)\b", text))
+    filtered_count = count_request and bool(re.search(
+        r"\b(?:offline|online|active|inactive|disabled|enabled|healthy|unhealthy|"
+        r"warning|critical|overdue|unassigned|assigned|accessible|unavailable)\b",
+        text,
+    ))
+    if count_request and not filtered_count and not re.search(
         r"\b(?:list|show|display|details?|history|audit|timeline|report)\b", text
     ):
         return False
-    return bool(re.search(
+    return filtered_count or bool(re.search(
         r"\b(?:list|show|display|get|retrieve|fetch|find|search|inspect|"
         r"details?|history|audit|timeline|status|health|"
         r"compare|summarize|report|latest|newest|most recent)\b",
@@ -70,7 +76,17 @@ def _prefer_generative_ui_request(content):
 
 
 def _native_tool_result_succeeded(tool_name, output):
-    """Verify only tools declared to return live records; schema tools are not tenant data."""
+    """Reject errors and approval envelopes before checking live-record provenance."""
+    try:
+        envelope = json.loads(str(output or ""))
+    except (TypeError, ValueError):
+        envelope = None
+    if isinstance(envelope, dict) and (
+        envelope.get("approval_required") is True
+        or envelope.get("error")
+        or envelope.get("ok") is False
+    ):
+        return False
     definition = core.NINJA_TOOL_REGISTRY.get(tool_name)
     if getattr(definition, "result_kind", "unknown") != "records":
         return None
