@@ -1,0 +1,124 @@
+/* Safe, allowlisted Generative UI renderers for NinjaOne AG-UI events.
+   No eval, arbitrary HTML, remote component loading, or model-supplied scripts. */
+(() => {
+  "use strict";
+  const esc = value => value == null ? "" : String(value);
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = esc(text);
+    return node;
+  };
+  const style = () => {
+    if (document.getElementById("ninja-agui-ui-style")) return;
+    const css = document.createElement("style");
+    css.id = "ninja-agui-ui-style";
+    css.textContent = `
+      .ninja-genui,.ninja-team,.ninja-subagents{margin-top:13px;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden;max-width:100%}
+      .ninja-genui-head,.ninja-team-head{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;align-items:center}
+      .ninja-genui-title{font-size:14px;font-weight:700}.ninja-genui-desc{font-size:11px;color:var(--muted);margin-top:3px}
+      .ninja-genui-tag{font-size:10px;border:1px solid var(--line);border-radius:20px;padding:4px 8px;color:var(--muted);white-space:nowrap}
+      .ninja-genui-body{padding:12px}.ninja-genui-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-bottom:12px}
+      .ninja-genui-metric{border:1px solid var(--line);border-radius:9px;padding:9px;background:var(--panel2)}
+      .ninja-genui-metric b{font-size:19px;display:block}.ninja-genui-metric span{font-size:10px;color:var(--muted)}
+      .ninja-genui-tablewrap{overflow:auto;border:1px solid var(--line);border-radius:9px}
+      .ninja-genui table{border-collapse:collapse;width:100%;font-size:11px;min-width:360px}
+      .ninja-genui th,.ninja-genui td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);max-width:260px;overflow-wrap:anywhere}
+      .ninja-genui th{background:var(--panel2);font-size:10px;color:var(--muted);font-weight:700}
+      .ninja-genui tr:last-child td{border-bottom:0}
+      .ninja-genui-foot{font-size:10px;color:var(--muted);padding:9px 12px;border-top:1px solid var(--line)}
+      .ninja-team-grid{padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+      .ninja-agent-card{border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--panel2)}
+      .ninja-agent-card b{font-size:12px;display:block}.ninja-agent-card span{font-size:10px;color:var(--muted);display:block;margin-top:4px}
+      .ninja-agent-status{display:inline-block!important;width:max-content;border-radius:20px;padding:3px 7px;margin-top:8px!important;background:var(--user-bg);color:var(--accent)!important}
+      .ninja-team-note{padding:0 12px 12px;font-size:10px;color:var(--muted)}
+      .ninja-subagent-row{padding:9px 12px;border-top:1px solid var(--line);font-size:11px;display:flex;justify-content:space-between;gap:8px}
+      @media(max-width:520px){.ninja-genui-head{align-items:flex-start;flex-direction:column}.ninja-genui table{min-width:300px}}
+    `;
+    document.head.append(css);
+  };
+  function renderTeam(parent, team) {
+    style();
+    if (!parent || !team || !Array.isArray(team.specialists)) return;
+    const wrap = el("section", "ninja-team");
+    const head = el("div", "ninja-team-head");
+    const title = el("b", "", "Specialist team");
+    const tag = el("span", "ninja-genui-tag", "Multi-specialist plan");
+    head.append(title, tag);
+    const grid = el("div", "ninja-team-grid");
+    const orchestrator = team.orchestrator || {name:"Native orchestrator",status:"active"};
+    const lead = el("div", "ninja-agent-card");
+    lead.append(el("b", "", orchestrator.name || "Native orchestrator"),
+                el("span", "", "Coordinates the request and shared evidence"),
+                el("span", "ninja-agent-status", orchestrator.status || "active"));
+    grid.append(lead);
+    team.specialists.forEach(agent => {
+      const card = el("div", "ninja-agent-card");
+      card.append(el("b", "", agent.name || "Specialist"),
+                  el("span", "", agent.description || (agent.read_only ? "Read-only specialist" : "Foreground specialist")),
+                  el("span", "ninja-agent-status", "Selected · shared run"));
+      grid.append(card);
+    });
+    wrap.append(head, grid, el("div", "ninja-team-note",
+      team.note || "Selected roles contribute coordinated guidance; separate subagent execution is shown only when the runtime actually delegates a child task."));
+    parent.append(wrap);
+  }
+  function renderComponent(parent, spec) {
+    style();
+    if (!parent || !spec || spec.schema !== "ninjaone.ui.v1") return;
+    const allowed = new Set(["device_table","health_dashboard","activity_timeline","patch_status","user_access_matrix","generic_table"]);
+    if (!allowed.has(spec.component) || !Array.isArray(spec.records)) return;
+    const columns = Array.isArray(spec.columns) ? spec.columns.slice(0,8) : [];
+    const records = spec.records.slice(0,50);
+    const wrap = el("section", "ninja-genui");
+    const head = el("div", "ninja-genui-head");
+    const titleBlock = el("div");
+    titleBlock.append(el("div","ninja-genui-title",spec.title || "NinjaOne results"));
+    if (spec.description) titleBlock.append(el("div","ninja-genui-desc",spec.description));
+    head.append(titleBlock,el("span","ninja-genui-tag","Generated from verified data"));
+    const body = el("div","ninja-genui-body");
+    const metrics = spec.metrics || {};
+    const metricGrid = el("div","ninja-genui-metrics");
+    metricGrid.append(metricCard("Records",metrics.records ?? records.length));
+    if (metrics.status_counts && typeof metrics.status_counts === "object") {
+      Object.entries(metrics.status_counts).slice(0,4).forEach(([key,value])=>metricGrid.append(metricCard(key,value)));
+    }
+    body.append(metricGrid);
+    if (columns.length) {
+      const tableWrap=el("div","ninja-genui-tablewrap"),table=el("table"),thead=el("thead"),hr=el("tr");
+      columns.forEach(key=>hr.append(el("th","",key)));
+      thead.append(hr);table.append(thead);
+      const tbody=el("tbody");
+      records.forEach(record=>{
+        const tr=el("tr");
+        columns.forEach(key=>tr.append(el("td","",record && Object.prototype.hasOwnProperty.call(record,key)?record[key]:"—")));
+        tbody.append(tr);
+      });
+      table.append(tbody);tableWrap.append(table);body.append(tableWrap);
+    } else {
+      body.append(el("p","ninja-genui-desc","The verified response contained no displayable columns."));
+    }
+    const sourceText = Array.isArray(spec.sources) ? spec.sources.join(", ") : "";
+    wrap.append(head,body,el("div","ninja-genui-foot",
+      (spec.component.replaceAll("_"," ")+" · "+records.length+" record(s) · "+(sourceText||"verified NinjaOne read result"))));
+    parent.append(wrap);
+  }
+  function metricCard(label,value) {
+    const card=el("div","ninja-genui-metric");
+    card.append(el("b","",value),el("span","",label));
+    return card;
+  }
+  function renderSubagent(parent, event) {
+    style();
+    let wrap=parent.querySelector(".ninja-subagents");
+    if(!wrap){wrap=el("section","ninja-subagents");wrap.append(el("div","ninja-team-head","Delegated specialist tasks"));parent.append(wrap);}
+    const id=event.subagentRunId || event.subagent_run_id;
+    const row=el("div","ninja-subagent-row");
+    row.dataset.subagentId=id || "";
+    row.append(el("b","",event.name || "Specialist"));
+    row.append(el("span","ninja-genui-tag",event.type==="SUBAGENT_FINISHED"?"Completed":event.type==="SUBAGENT_ERROR"?"Failed":"Running"));
+    if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);}
+    wrap.append(row);
+  }
+  window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent};
+})();
