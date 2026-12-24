@@ -331,3 +331,12 @@ def test_accessible_device_list_phrase_with_for_uses_the_person_tail(monkeypatch
     assert "NinjaOne device-access details for Rene Piuk" in answer
     assert "Accessible devices (0)" in answer
     assert calls == [{"kind": "end_user", "name": "rene"}]
+
+
+
+def test_structured_result_requests_bypass_text_only_fast_path():
+    assert ninja_native._prefer_generative_ui_request("List accessible devices of Rene")
+    assert ninja_native._prefer_generative_ui_request("Show device deletion audit history")
+    assert ninja_native._prefer_generative_ui_request("How many devices are offline?")
+    assert not ninja_native._prefer_generative_ui_request("Hello, how are you?")
+    assert not ninja_native._prefer_generative_ui_request("Add device 8152 to Rene")
