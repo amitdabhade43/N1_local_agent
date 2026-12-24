@@ -153,6 +153,10 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             }))
         self.assertEqual(bad_parameter["error"], "Library script validation failed")
         self.assertIn("Unknown script parameter", bad_parameter["details"][0])
+        unsafe_value = json.loads(core.t_run_library_script({
+            "device_id": 9001, "script_id": 71, "parameters": {"siteName": "North Site; Write-Host unsafe"}
+        }))
+        self.assertIn("cannot be safely encoded", unsafe_value["details"][0])
         self.assertIn("Unsupported script execution arguments", arbitrary_code["error"])
 
     def test_generic_call_api_cannot_bypass_library_script_workflow(self):
@@ -173,6 +177,9 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             result = core.execute_pending_action(prepared["action_id"], "automation-session")
         self.assertTrue(result["ok"])
         self.assertEqual(result["execution_status"], "submitted")
+        self.assertEqual(result["script_name"], "Approved inventory check")
+        self.assertEqual(result["device_id"], 9001)
+        self.assertRegex(result["submitted_at"], r"^\\d{4}-\\d{2}-\\d{2}T")
         self.assertIn("not successful script completion", result["message"])
         request.assert_called_once()
         self.assertTrue(request.call_args.kwargs["approved"])
@@ -190,17 +197,49 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
     def test_automation_tools_are_registered_and_isolated_to_automation_specialist(self):
         declared = {item["function"]["name"] for item in core.TOOLS}
         self.assertEqual(declared, set(core.DISPATCH))
-        self.assertTrue({"list_automation_scripts", "get_device_scripting_options", "run_library_script"} <= declared)
+        automation_tools = {
+            "list_automation_scripts", "get_device_scripting_options",
+            "run_library_script", "verify_library_script_execution",
+        }
+        self.assertTrue(automation_tools <= declared)
         automation = core.NINJA_AGENTS.get("automation")
         general = core.NINJA_AGENTS.get("general")
-        self.assertIn("run_library_script", automation.allowed_tools)
-        self.assertNotIn("run_library_script", general.allowed_tools)
+        self.assertTrue(automation_tools <= automation.allowed_tools)
+        self.assertTrue(automation_tools.isdisjoint(general.allowed_tools))
         self.assertFalse(core.NINJA_TOOL_REGISTRY.get("run_library_script").read_only)
+        self.assertTrue(core.NINJA_TOOL_REGISTRY.get("verify_library_script_execution").read_only)
 
     def test_intent_search_prioritizes_script_execution_and_library_discovery(self):
         self.assertEqual(core.IDX.search("run script on device", 1)[0]["id"], "runScriptOnDevice")
         self.assertEqual(core.IDX.search("find automation scripts", 1)[0]["id"], "getAutomationScripts")
         self.assertEqual(core.IDX.search("available scripts for device", 1)[0]["id"], "requestScriptingOptions")
+
+    def test_activity_verification_requires_a_matching_script_and_reports_exit_result(self):
+        with patch.object(core, "http_get", return_value={
+            "activities": [{
+                "id": 444, "activityTime": 1766500000, "deviceId": 9001,
+                "activityType": "SCRIPTING", "statusCode": "COMPLETED",
+                "activityResult": "SUCCESS", "sourceName": "Approved inventory check",
+                "subject": "Approved inventory check completed",
+            }]
+        }) as request:
+            result = json.loads(core.t_verify_library_script_execution({
+                "device_id": 9001, "script_name": "Approved inventory check",
+                "since": "2026-12-24T10:00:00Z",
+            }))
+        self.assertEqual(result["verification"], "completed_successfully")
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["exact_script_name_match"])
+        self.assertEqual(request.call_args.args[1]["activityType"], "SCRIPTING")
+        self.assertEqual(request.call_args.args[1]["startTime"], "2026-12-24T10:00:00Z")
+
+    def test_missing_activity_is_inconclusive_not_a_failed_execution(self):
+        with patch.object(core, "http_get", return_value={"activities": []}):
+            result = json.loads(core.t_verify_library_script_execution({
+                "device_id": 9001, "script_name": "Approved inventory check"
+            }))
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["verification"], "not_found_in_recent_activity_window")
 
 
 if __name__ == "__main__":
