@@ -208,6 +208,10 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertTrue(automation_tools.isdisjoint(general.allowed_tools))
         self.assertFalse(core.NINJA_TOOL_REGISTRY.get("run_library_script").read_only)
         self.assertTrue(core.NINJA_TOOL_REGISTRY.get("verify_library_script_execution").read_only)
+        skill = core.NINJA_SKILLS.for_agent("automation")
+        self.assertIn("Never generate, accept, or execute arbitrary", automation.instructions)
+        self.assertIn("Never write, generate, upload, modify, or execute arbitrary", skill)
+        self.assertIn("activityResult=SUCCESS", skill)
 
     def test_intent_search_prioritizes_script_execution_and_library_discovery(self):
         self.assertEqual(core.IDX.search("run script on device", 1)[0]["id"], "runScriptOnDevice")
