@@ -432,7 +432,28 @@ def validate_payload(schema: dict | None, payload: Any, spec: dict) -> list[str]
 
 
 def describe_operation(operation: dict, include_schema: bool = False) -> dict:
-    """Return compact operation metadata for the model and UI."""
+    """Return compact, model-useful operation metadata without expanding full schemas."""
+    def field_summary(schema: Any, limit: int = 30) -> list[dict[str, Any]]:
+        if not isinstance(schema, dict):
+            return []
+        required = set(schema.get("required") or [])
+        properties = schema.get("properties") or {}
+        fields = []
+        for name, definition in list(properties.items())[:limit]:
+            if not isinstance(definition, dict):
+                continue
+            item = {
+                "name": name,
+                "required": name in required,
+                "type": definition.get("type"),
+                "description": definition.get("description", ""),
+                "enum": definition.get("enum"),
+            }
+            fields.append({key: value for key, value in item.items() if value not in (None, "", [], {})})
+        return fields
+
+    body = operation.get("request_body") or {}
+    body_schema = body.get("schema") or {}
     result = {
         "operation_id": operation["id"],
         "method": operation["method"],
@@ -444,9 +465,10 @@ def describe_operation(operation: dict, include_schema: bool = False) -> dict:
             {k: p.get(k) for k in ("name", "in", "required", "description", "schema", "style", "explode")}
             for p in operation.get("params", [])
         ],
-        "request_body_required": bool((operation.get("request_body") or {}).get("required")),
-        "request_body_media_type": (operation.get("request_body") or {}).get("media_type"),
-        "request_body_description": (operation.get("request_body") or {}).get("description", ""),
+        "request_body_required": bool(body.get("required")),
+        "request_body_media_type": body.get("media_type"),
+        "request_body_description": body.get("description", ""),
+        "request_body_fields": field_summary(body_schema),
         "operation_description": operation.get("description", ""),
         "deprecated": bool(operation.get("deprecated", False)),
         "security": operation.get("security", []),
@@ -459,8 +481,21 @@ def describe_operation(operation: dict, include_schema: bool = False) -> dict:
             if isinstance(response, dict)
         },
     }
-    if include_schema and operation.get("request_body"):
-        result["request_body_schema"] = operation["request_body"].get("schema")
+    response_fields = {}
+    for status, response in (operation.get("responses") or {}).items():
+        if not str(status).startswith("2") and status != "default":
+            continue
+        if not isinstance(response, dict):
+            continue
+        content = response.get("content") or {}
+        json_response = content.get("application/json") or {}
+        summary = field_summary(json_response.get("schema") or {})
+        if summary:
+            response_fields[str(status)] = summary
+    if response_fields:
+        result["response_fields"] = response_fields
+    if include_schema and body:
+        result["request_body_schema"] = body_schema
     if include_schema:
         response_details = {}
         for status, response in (operation.get("responses") or {}).items():
@@ -476,7 +511,6 @@ def describe_operation(operation: dict, include_schema: bool = False) -> dict:
             }
         result["responses"] = response_details
     return result
-
 
 def compare_spec_documents(primary: dict, supplemental: dict) -> dict[str, Any]:
     """Compare operation and schema inventories without merging executable APIs."""
