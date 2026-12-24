@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from generative_ui import UI_COMPONENTS, build_ui_spec, extract_ui_evidence
 
 
