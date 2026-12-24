@@ -1,0 +1,173 @@
+"""Safe, evidence-backed Generative UI contracts for the NinjaOne agent.
+
+The model may choose a presentation component, but it cannot supply records,
+HTML, JavaScript, URLs, or executable frontend code. Rows are extracted only
+from successful NinjaOne read-tool responses and sensitive credential fields
+are removed before the payload reaches the browser.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+UI_COMPONENTS = frozenset({
+    "device_table",
+    "health_dashboard",
+    "activity_timeline",
+    "patch_status",
+    "user_access_matrix",
+    "generic_table",
+})
+
+SENSITIVE_KEYS = frozenset({
+    "password", "passwd", "secret", "token", "accesstoken", "refreshtoken",
+    "authorization", "clientsecret", "apikey", "privatekey", "credential",
+    "credentials", "cookie", "set-cookie",
+})
+
+UI_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "render_ninja_ui",
+        "description": (
+            "Presentation-only tool. After successful read-only NinjaOne API results, "
+            "choose an approved UI component to display those results. This tool does "
+            "not call NinjaOne or execute changes. The server supplies the actual verified "
+            "records; never invent or include record data in the arguments. Do not use "
+            "for write requests, approval cards, schema-only results, or when a normal "
+            "text answer is clearer."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "component": {"type": "string", "enum": sorted(UI_COMPONENTS)},
+                "title": {"type": "string", "maxLength": 120},
+                "description": {"type": "string", "maxLength": 240},
+                "columns": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
+            },
+            "required": ["component", "title"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+def _is_sensitive(key: Any) -> bool:
+    folded = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+    return folded in SENSITIVE_KEYS or any(
+        marker in folded for marker in ("password", "secret", "token", "credential", "authorization")
+    )
+
+
+def _clean_scalar(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, str):
+            return value[:500]
+        return value
+    return None
+
+
+def _find_rows(value: Any, depth: int = 0) -> list[dict[str, Any]]:
+    if depth > 5:
+        return []
+    if isinstance(value, list):
+        rows = [item for item in value if isinstance(item, dict)]
+        if rows:
+            return rows
+        for item in value[:10]:
+            found = _find_rows(item, depth + 1)
+            if found:
+                return found
+    if isinstance(value, dict):
+        for key in ("rows", "data", "items", "results", "records", "matches",
+                    "devices", "activities", "users", "patches"):
+            if key in value:
+                found = _find_rows(value[key], depth + 1)
+                if found:
+                    return found
+        for key, item in value.items():
+            if not _is_sensitive(key) and isinstance(item, (dict, list)):
+                found = _find_rows(item, depth + 1)
+                if found:
+                    return found
+    return []
+
+
+def extract_ui_evidence(tool_name: str, raw_result: str) -> dict[str, Any] | None:
+    """Extract bounded display rows from a verified read-tool response."""
+    if tool_name not in {"call_api", "resolve_entity"}:
+        return None
+    try:
+        payload = json.loads(raw_result)
+    except (TypeError, ValueError):
+        return None
+    rows = _find_rows(payload)
+    cleaned: list[dict[str, Any]] = []
+    for row in rows[:50]:
+        item: dict[str, Any] = {}
+        for key, value in list(row.items())[:40]:
+            if _is_sensitive(key):
+                continue
+            scalar = _clean_scalar(value)
+            if scalar is not None:
+                item[str(key)[:80]] = scalar
+        if item:
+            cleaned.append(item)
+    if not cleaned:
+        return None
+    return {"source_tool": tool_name, "records": cleaned}
+
+
+def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Validate model intent and bind it to server-collected verified evidence."""
+    component = str(arguments.get("component", "")).strip()
+    if component not in UI_COMPONENTS or not evidence:
+        return None
+    records: list[dict[str, Any]] = []
+    sources: list[str] = []
+    for item in evidence:
+        if not isinstance(item, dict):
+            continue
+        source = item.get("source_tool")
+        if source and source not in sources:
+            sources.append(str(source))
+        rows = item.get("records")
+        if isinstance(rows, list):
+            records.extend(row for row in rows if isinstance(row, dict))
+    records = records[:50]
+    if not records:
+        return None
+    available = []
+    for row in records:
+        for key in row:
+            if key not in available:
+                available.append(key)
+    requested = arguments.get("columns")
+    columns = [str(key) for key in requested if str(key) in available][:8] if isinstance(requested, list) else []
+    if not columns:
+        columns = available[:6]
+    title = str(arguments.get("title", "NinjaOne results")).strip()[:120] or "NinjaOne results"
+    description = str(arguments.get("description", "")).strip()[:240]
+    # Metrics are derived from the verified rows, never from model-supplied values.
+    status_key = next((key for key in available if key.casefold() in {
+        "status", "health", "overallstatus", "devicehealth", "state"
+    }), None)
+    metrics = {"records": len(records)}
+    if status_key:
+        counts: dict[str, int] = {}
+        for row in records:
+            value = str(row.get(status_key, "Unknown"))[:60]
+            counts[value] = counts.get(value, 0) + 1
+        metrics["status_counts"] = counts
+    return {
+        "schema": "ninjaone.ui.v1",
+        "component": component,
+        "title": title,
+        "description": description,
+        "columns": columns,
+        "records": records,
+        "metrics": metrics,
+        "sources": sources,
+        "evidence_backed": True,
+    }
