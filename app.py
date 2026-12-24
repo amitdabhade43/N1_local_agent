@@ -1865,6 +1865,20 @@ def _agui_safe_value(value: Any, depth: int = 0) -> Any:
     return str(value)[:1000]
 
 
+def _agui_safe_text(value: Any, limit: int = 4000) -> str:
+    """Redact structured API output before sending it in a tool-result event."""
+    raw = str(value or "")
+    try:
+        parsed = json.loads(raw)
+        return json.dumps(_agui_safe_value(parsed), ensure_ascii=False, default=str)[:limit]
+    except (TypeError, ValueError):
+        raw = re.sub(
+            r"(?i)(password|secret|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key)(\\s*[:=]\\s*)[^,;\\s]+",
+            r"\\1\\2[redacted]", raw,
+        )
+        return raw[:limit]
+
+
 @app.post("/api/ag-ui/run")
 async def agui_run(req: AgUiRunRequest):
     """Serve the existing Native/MCP agent through the AG-UI 1.0 SSE protocol."""
@@ -1928,12 +1942,12 @@ async def agui_run(req: AgUiRunRequest):
                 if ids:
                     publish(agui_runtime.event(
                         "TOOL_CALL_RESULT", message_id=message_id, tool_call_id=ids.pop(0),
-                        content=str(item.get("result") or "")[:4000], role="tool",
+                        content=_agui_safe_text(item.get("result"), 4000), role="tool",
                     ))
                 publish(agui_runtime.activity(activity_message_id, "NINJAONE_TOOL_RESULT", {
                     "status": "verified" if item.get("success") is True else "completed",
                     "tool": tool_name, "verified": item.get("success") is True,
-                    "result_preview": str(item.get("result") or "")[:1200],
+                    "result_preview": _agui_safe_text(item.get("result"), 1200),
                 }))
             elif kind in {"task_started", "task_completed", "task_failed"} and item.get("stage") == "subagent":
                 task_id = str(item.get("task_id") or uuid.uuid4())
