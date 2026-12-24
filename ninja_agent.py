@@ -2662,15 +2662,30 @@ def recipe_person_device_access(q):
     text = re.sub(r"\s+", " ", q.lower().strip().rstrip("?.! "))
     if not re.search(r"\b(access|accessible|accessibility|assigned|assignment|device access)\b", text):
         return None
-    match = re.search(
-        r"\b(?:of|for|does|has)\s+(?:the\s+)?(?:user\s+|technician\s+|person\s+)?"
-        r"([a-z][a-z .'-]{2,})$",
-        text,
+    # A request such as "list of accessible devices of Rene" contains
+    # more than one "of". Searching from the left captures "accessible devices
+    # of Rene" first and incorrectly rejects the whole request. Prefer the last
+    # valid person phrase, while still supporting "access for user Rene".
+    name_pattern = (
+        r"\b(?:of|for|does|has)\s+(?:the\s+)?"
+        r"(?:user\s+|technician\s+|person\s+)?"
+        r"([a-z][a-z .'-]{2,})$"
+    )
+    rejected_name_terms = re.compile(
+        r"\b(?:devices?|access|assigned|accessible|give|show|list)\b"
+    )
+    match = next(
+        (
+            candidate
+            for candidate in reversed(list(re.finditer(name_pattern, text)))
+            if not rejected_name_terms.search(candidate.group(1))
+        ),
+        None,
     )
     if not match:
         return None
     name = re.sub(r"\s+", " ", match.group(1)).strip(" .'-")
-    if not name or re.search(r"\b(devices?|access|assigned|accessible|give|show|list)\b", name):
+    if not name:
         return None
 
     # Only the end-user endpoint exposes accessibleDeviceIds in the published spec.
