@@ -76,6 +76,23 @@ def _ui_evidence_for_tool(tool_name, output):
     return extract_ui_evidence(tool_name, output, result_kind=result_kind)
 
 
+def _tool_call_fingerprint(tool_name, arguments):
+    """Fingerprint the semantic API operation, independent of display aliases."""
+    args = arguments if isinstance(arguments, dict) else {}
+    identity = tool_name
+    normalized_args = dict(args)
+    if tool_name == "call_api":
+        operation = core.OPS.get(str(args.get("operation_id") or "")) or {}
+        if operation:
+            identity = (str(operation.get("method", "")).upper(), str(operation.get("path", "")))
+            normalized_args.pop("operation_id", None)
+    elif tool_name == "resolve_entity":
+        normalized_args["kind"] = str(args.get("kind", "")).strip().casefold()
+        normalized_args["name"] = str(args.get("name", "")).strip().casefold()
+    encoded = json.dumps([identity, normalized_args], sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def _resume_access_clarification(session_id, reply):
     """Resume only an exact email choice from this session's pending candidates."""
     pending = _pending_access_clarifications.get(session_id)
@@ -917,9 +934,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 emit(f'Calling NinjaOne operation: {tc[0]}', 'tool')
                 tool_started = time.perf_counter()
                 record_activity({"kind": "call", "tool": tc[0], "arguments": tc[1]})
-                fingerprint = hashlib.sha256(json.dumps(
-                    [tc[0], tc[1]], sort_keys=True, default=str
-                ).encode("utf-8")).hexdigest()
+                fingerprint = _tool_call_fingerprint(tc[0], tc[1])
                 tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
                 if tool_fingerprints[fingerprint] > 1:
                     repeat_blocked = True
@@ -1052,9 +1067,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             emit(f"Calling NinjaOne operation: {tool_name}", "tool")
             tool_started = time.perf_counter()
             record_activity({"kind": "call", "tool": tool_name, "arguments": args})
-            fingerprint = hashlib.sha256(json.dumps(
-                [tc.function.name, args], sort_keys=True, default=str
-            ).encode("utf-8")).hexdigest()
+            fingerprint = _tool_call_fingerprint(tc.function.name, args)
             tool_fingerprints[fingerprint] = tool_fingerprints.get(fingerprint, 0) + 1
             if tool_fingerprints[fingerprint] > 1:
                 repeat_blocked = True
