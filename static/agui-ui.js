@@ -3,7 +3,20 @@
 (() => {
   "use strict";
   const esc = value => value == null ? "" : String(value);
-  const subagentNames = new Map();\n  const performanceEvents = [];
+  const subagentNames = new Map();\n  function renderTask(parent, task) {
+    style();
+    let wrap=parent.querySelector(".ninja-subagents");
+    if(!wrap){wrap=el("section","ninja-subagents");wrap.append(el("div","ninja-team-head","Agent collaboration · parent and child tasks"));parent.append(wrap);}
+    const id=task.task_id||"";
+    const row=el("div","ninja-subagent-row");row.dataset.subagentId=id;
+    const left=el("div");
+    left.append(el("b","","↳ "+(task.name||"Specialist")),el("div","ninja-genui-desc",task.description||"Child task"));
+    const detail=task.error||task.result||((task.dependencies||[]).length?"Dependencies: "+task.dependencies.join(", "):"No dependencies · parallel child");
+    left.append(el("div","ninja-genui-desc",detail));
+    row.append(left);row.append(el("span","ninja-genui-tag",task.status||"queued"));
+    if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);else wrap.append(row);}else wrap.append(row);
+  }
+  const performanceEvents = [];
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -181,5 +194,5 @@
     body.append(grid);
   }
   function reset(){subagentNames.clear();performanceEvents.length=0;}
-  window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent,renderPerformance,reset};
+  window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent,renderTask,renderPerformance,reset};
 })();
