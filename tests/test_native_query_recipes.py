@@ -356,3 +356,21 @@ def test_tool_fingerprint_preserves_pagination_differences(monkeypatch):
         "operation_id": operation_id, "query": {"pageSize": 100, "after": 20}
     })
     assert first != second
+
+
+def test_tool_registry_marks_schema_tools_separately_from_live_records():
+    assert ninja_agent.NINJA_TOOL_REGISTRY.get("call_api").result_kind == "records"
+    assert ninja_agent.NINJA_TOOL_REGISTRY.get("resolve_entity").result_kind == "records"
+    assert ninja_agent.NINJA_TOOL_REGISTRY.get("inspect_api").result_kind == "schema"
+    assert ninja_agent.NINJA_TOOL_REGISTRY.get("inspect_schema").result_kind == "schema"
+
+
+def test_access_clarification_expires_instead_of_reusing_stale_candidates():
+    session_id = "clarification-expired"
+    ninja_native._pending_access_clarifications[session_id] = {
+        "device": "VM-68B761",
+        "candidates": {"admin@example.test": True},
+        "created_at": ninja_native.time.time() - 601,
+    }
+    assert ninja_native._resume_access_clarification(session_id, "admin@example.test") is None
+    assert session_id not in ninja_native._pending_access_clarifications
