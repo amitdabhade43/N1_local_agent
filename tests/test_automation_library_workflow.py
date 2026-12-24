@@ -191,8 +191,8 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         declared = {item["function"]["name"] for item in core.TOOLS}
         self.assertEqual(declared, set(core.DISPATCH))
         self.assertTrue({"list_automation_scripts", "get_device_scripting_options", "run_library_script"} <= declared)
-        automation = next(agent for agent in core.NINJA_AGENTS._agents if agent.name == "automation")
-        general = next(agent for agent in core.NINJA_AGENTS._agents if agent.name == "general")
+        automation = core.NINJA_AGENTS.get("automation")
+        general = core.NINJA_AGENTS.get("general")
         self.assertIn("run_library_script", automation.allowed_tools)
         self.assertNotIn("run_library_script", general.allowed_tools)
         self.assertFalse(core.NINJA_TOOL_REGISTRY.get("run_library_script").read_only)
