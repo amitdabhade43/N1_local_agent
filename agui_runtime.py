@@ -14,6 +14,7 @@ def _sdk():
             ActivitySnapshotEvent,
             CustomEvent,
             EventType,
+            PROTOCOL_VERSION,
             RunErrorEvent,
             RunFinishedEvent,
             RunStartedEvent,
@@ -67,6 +68,8 @@ def event(event_name: str, **fields: Any) -> Any:
         "SUBAGENT_FINISHED": sdk["SubagentFinishedEvent"],
         "SUBAGENT_ERROR": sdk["SubagentErrorEvent"],
     }
+    if event_name == "RUN_STARTED":
+        fields.setdefault("protocol_version", sdk["PROTOCOL_VERSION"])
     if event_name == "CUSTOM":
         return sdk["CustomEvent"](name=fields.pop("name"), value=fields.pop("value"), **fields)
     if event_name == "ACTIVITY_SNAPSHOT":
