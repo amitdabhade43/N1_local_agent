@@ -1198,6 +1198,7 @@ for _tool_name, _handler in DISPATCH.items():
         read_only=_tool_name != "call_api",
         concurrent_safe=_tool_name in {"search_api", "search_fields", "inspect_schema", "inspect_api", "resolve_entity"},
         category="ninjaone",
+        result_kind=("records" if _tool_name in {"call_api", "resolve_entity"} else "schema"),
     ))
 
 NINJA_AGENTS = AgentRegistry(default_agent="general")
