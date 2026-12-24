@@ -1919,7 +1919,17 @@ async def agui_run(req: AgUiRunRequest):
                 component = item.get("component")
                 if isinstance(component, dict):
                     publish(agui_runtime.custom("ninja.generative_ui", _agui_safe_value(component)))
-            elif kind == "metric":\n                publish(agui_runtime.custom("ninja.performance", {\n                    "stage": str(item.get("stage") or "operation"),\n                    "elapsed_ms": item.get("elapsed_ms"),\n                    "tool": str(item.get("tool") or "")[:100],\n                }))\n                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_METRIC", {\n                    "stage": str(item.get("stage") or "operation"),\n                    "elapsed_ms": item.get("elapsed_ms"),\n                }))\n            elif kind == "approval_required":
+            elif kind == "metric":
+                publish(agui_runtime.custom("ninja.performance", {
+                    "stage": str(item.get("stage") or "operation"),
+                    "elapsed_ms": item.get("elapsed_ms"),
+                    "tool": str(item.get("tool") or "")[:100],
+                }))
+                publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_METRIC", {
+                    "stage": str(item.get("stage") or "operation"),
+                    "elapsed_ms": item.get("elapsed_ms"),
+                }))
+            elif kind == "approval_required":
                 publish(agui_runtime.custom("ninja.approval", _agui_safe_value(item.get("action") or {})))
                 publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_APPROVAL", {
                     "status": "awaiting_user_approval",
