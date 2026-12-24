@@ -153,6 +153,7 @@ def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> 
     status_key = next((key for key in available if key.casefold() in {
         "status", "health", "overallstatus", "devicehealth", "state"
     }), None)
+    partial = any(item.get("verification_status") == "partial" for item in evidence if isinstance(item, dict))
     metrics = {"records": len(records)}
     if status_key:
         counts: dict[str, int] = {}
@@ -170,4 +171,5 @@ def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> 
         "metrics": metrics,
         "sources": sources,
         "evidence_backed": True,
+        "completeness": "partial" if partial else "verified",
     }
