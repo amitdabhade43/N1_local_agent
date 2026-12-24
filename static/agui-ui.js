@@ -3,6 +3,7 @@
 (() => {
   "use strict";
   const esc = value => value == null ? "" : String(value);
+  const subagentNames = new Map();
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -60,7 +61,7 @@
       grid.append(card);
     });
     wrap.append(head, grid, el("div", "ninja-team-note",
-      team.note || "Selected roles contribute coordinated guidance; separate subagent execution is shown only when the runtime actually delegates a child task."));
+      team.note || "The team is selected by the orchestrator. Independent read-only API lookups may be delegated to bounded child tasks; only those actual delegations appear in the task list."));
     parent.append(wrap);
   }
   function renderComponent(parent, spec) {
@@ -113,9 +114,11 @@
     let wrap=parent.querySelector(".ninja-subagents");
     if(!wrap){wrap=el("section","ninja-subagents");wrap.append(el("div","ninja-team-head","Delegated specialist tasks"));parent.append(wrap);}
     const id=event.subagentRunId || event.subagent_run_id;
+    if(id && event.type==="SUBAGENT_STARTED" && event.name)subagentNames.set(id,event.name);
+    const displayName=event.name || subagentNames.get(id) || "Specialist";
     const row=el("div","ninja-subagent-row");
     row.dataset.subagentId=id || "";
-    row.append(el("b","",event.name || "Specialist"));
+    row.append(el("b","",displayName));
     row.append(el("span","ninja-genui-tag",event.type==="SUBAGENT_FINISHED"?"Completed":event.type==="SUBAGENT_ERROR"?"Failed":"Running"));
     if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);}
     wrap.append(row);
