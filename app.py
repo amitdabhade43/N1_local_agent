@@ -1925,6 +1925,9 @@ async def agui_run(req: AgUiRunRequest):
                     "stage": str(item.get("stage") or "operation"),
                     "elapsed_ms": item.get("elapsed_ms"),
                     "tool": str(item.get("tool") or "")[:100],
+                    "prompt_tokens": item.get("prompt_tokens"),
+                    "completion_tokens": item.get("completion_tokens"),
+                    "total_tokens": item.get("total_tokens"),
                 }))
                 publish(agui_runtime.activity(str(uuid.uuid4()), "NINJAONE_METRIC", {
                     "stage": str(item.get("stage") or "operation"),
