@@ -161,13 +161,16 @@ def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> 
             value = str(row.get(status_key, "Unknown"))[:60]
             counts[value] = counts.get(value, 0) + 1
         metrics["status_counts"] = counts
+    # Minimize browser payloads: only fields explicitly selected by the model
+    # and confirmed to exist in server-collected evidence are sent to the client.
+    display_records = [{key: row.get(key) for key in columns if key in row} for row in records]
     return {
         "schema": "ninjaone.ui.v1",
         "component": component,
         "title": title,
         "description": description,
         "columns": columns,
-        "records": records,
+        "records": display_records,
         "metrics": metrics,
         "sources": sources,
         "evidence_backed": True,
