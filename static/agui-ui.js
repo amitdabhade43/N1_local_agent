@@ -78,6 +78,15 @@
       .ninja-team-note{padding:0 12px 12px;font-size:10px;color:var(--muted)}
       .ninja-subagent-row{padding:9px 12px;border-top:1px solid var(--line);font-size:11px;display:flex;justify-content:space-between;gap:8px}
       .ninja-genui-status{display:grid;gap:8px;margin:0 0 12px}.ninja-genui-statusrow{display:grid;grid-template-columns:90px 1fr 28px;gap:8px;align-items:center;font-size:10px}
+      .ninja-operation-result .ninja-genui-head{align-items:center}
+      .ninja-operation-status{font-size:11px;font-weight:700;color:var(--green);border:1px solid var(--line);border-radius:20px;padding:4px 9px;white-space:nowrap}
+      .ninja-operation-summary{font-size:14px;font-weight:650;margin:0 0 10px}
+      .ninja-operation-field{display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-top:1px solid var(--line);font-size:12px}
+      .ninja-operation-field span:first-child{color:var(--muted)}
+      .ninja-operation-field span:last-child{text-align:right;overflow-wrap:anywhere}
+      .ninja-operation-details{border-top:1px solid var(--line);margin-top:9px;padding-top:8px;font-size:11px}
+      .ninja-operation-details summary{cursor:pointer;color:var(--muted)}
+
       .ninja-genui-statusbar{height:7px;background:var(--panel2);border-radius:8px;overflow:hidden}.ninja-genui-statusbar span{height:100%;display:block;background:var(--accent);border-radius:8px}
       .ninja-genui-timeline{display:grid;gap:0}.ninja-genui-timelineitem{padding:10px 10px 10px 16px;border-left:2px solid var(--line);position:relative}
       .ninja-genui-timelineitem:before{content:"";position:absolute;left:-5px;top:14px;width:8px;height:8px;border-radius:50%;background:var(--accent)}
@@ -122,6 +131,30 @@
     if (!allowed.has(spec.component) || !Array.isArray(spec.records)) return;
     const columns = Array.isArray(spec.columns) ? spec.columns.slice(0,8) : [];
     const records = spec.records.slice(0,50);
+    if (spec.component === "operation_result") {
+      const result = records[0] || {};
+      const wrap = el("section", "ninja-genui ninja-operation-result");
+      const head = el("div", "ninja-genui-head");
+      const titleBlock = el("div");
+      titleBlock.append(el("div", "ninja-genui-title", spec.title || "Change result"));
+      head.append(titleBlock, el("span", "ninja-operation-status", result.status || "Confirmed"));
+      const body = el("div", "ninja-genui-body");
+      body.append(el("p", "ninja-operation-summary", result.operation || "The approved change was processed."));
+      const identity = [result.firstName, result.lastName].filter(Boolean).join(" ") || result.email || result.userId || result.id;
+      if (identity) body.append(operationField("User", identity));
+      const devices = result.deviceId || result.accessibleDeviceIds || result.assignedDeviceIds;
+      if (devices) body.append(operationField("Device", devices));
+      if (spec.description) body.append(el("p", "ninja-genui-desc", spec.description));
+      const technical = el("details", "ninja-operation-details");
+      technical.append(el("summary", "", "Technical details"));
+      [["Method", result.method], ["API endpoint", result.endpoint], ["User ID", result.userId], ["Device IDs", result.accessibleDeviceIds || result.assignedDeviceIds || result.deviceId]]
+        .filter(([, value]) => value !== undefined && value !== null && value !== "")
+        .forEach(([label, value]) => technical.append(operationField(label, value)));
+      if (technical.querySelector(".ninja-operation-field")) body.append(technical);
+      wrap.append(head, body);
+      parent.append(wrap);
+      return;
+    }
     const wrap = el("section", "ninja-genui");
     const head = el("div", "ninja-genui-head");
     const titleBlock = el("div");
@@ -198,6 +231,11 @@
     wrap.append(head,body,el("div","ninja-genui-foot",
       (spec.component.replaceAll("_"," ")+" · "+records.length+" record(s) · "+(sourceText||"verified NinjaOne read result"))));
     parent.append(wrap);
+  }
+  function operationField(label, value) {
+    const row = el("div", "ninja-operation-field");
+    row.append(el("span", "", label), el("span", "", Array.isArray(value) ? value.join(", ") : value));
+    return row;
   }
   function metricCard(label,value) {
     const card=el("div","ninja-genui-metric");
