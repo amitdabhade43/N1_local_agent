@@ -106,6 +106,17 @@ def _ui_evidence_for_tool(tool_name, output):
     return extract_ui_evidence(tool_name, output, result_kind=result_kind)
 
 
+def _has_verified_read_result(activity):
+    """Accept successful live-record results from any registry-declared read tool."""
+    for item in activity or []:
+        if item.get("kind") != "result" or item.get("success") is not True:
+            continue
+        definition = core.NINJA_TOOL_REGISTRY.get(item.get("tool", ""))
+        if getattr(definition, "result_kind", "unknown") == "records":
+            return True
+    return False
+
+
 def _tool_call_fingerprint(tool_name, arguments):
     """Fingerprint the semantic API operation, independent of display aliases."""
     args = arguments if isinstance(arguments, dict) else {}
@@ -1202,11 +1213,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
     for item in activity:
         item.pop("_ui_evidence", None)
     approval_events = [item for item in activity if item.get("kind") == "approval_required"]
-    live_api_results = [
-        item for item in activity
-        if item.get("kind") == "result" and item.get("tool") in {"call_api", "resolve_entity"}
-    ]
-    verified_read_result = any(item.get("success") is True for item in live_api_results)
+    verified_read_result = _has_verified_read_result(activity)
     if (
         _requires_ninjaone_tool(q)
         and not _is_mutation_request(q)
