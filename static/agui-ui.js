@@ -58,11 +58,14 @@
                 el("span", "", "Coordinates the request and shared evidence"),
                 el("span", "ninja-agent-status", orchestrator.status || "active"));
     grid.append(lead);
-    team.specialists.forEach(agent => {
+    const selected = new Set(team.specialists.map(agent => agent.name));
+    const catalog = Array.isArray(team.catalog) && team.catalog.length ? team.catalog : team.specialists;
+    catalog.forEach(agent => {
       const card = el("div", "ninja-agent-card");
-      card.append(el("b", "", agent.name || "Specialist"),
+      const isSelected = selected.has(agent.name);
+      card.append(el("b", "", agent.label || agent.name || "Specialist"),
                   el("span", "", agent.description || (agent.read_only ? "Read-only specialist" : "Foreground specialist")),
-                  el("span", "ninja-agent-status", "Selected · shared run"));
+                  el("span", "ninja-agent-status", isSelected ? "Selected · shared run" : "Available · not selected"));
       grid.append(card);
     });
     wrap.append(head, grid, el("div", "ninja-team-note",
@@ -109,7 +112,9 @@
       });
       body.append(statusWrap);
     }
-    if (spec.component === "activity_timeline") {
+    if (["device_detail","relationship_graph","investigation_report"].includes(spec.component)) {
+      // These components rendered their own structured body above.
+    } else if (spec.component === "activity_timeline") {
       const timeline=el("div","ninja-genui-timeline");
       records.forEach(record=>{
         const item=el("div","ninja-genui-timelineitem");
@@ -155,11 +160,26 @@
     const displayName=event.name || subagentNames.get(id) || "Specialist";
     const row=el("div","ninja-subagent-row");
     row.dataset.subagentId=id || "";
-    row.append(el("b","",displayName));
+    const detail = event.result || event.message || event.description || "Independent read-only task";
+    const left = el("div");
+    left.append(el("b","","↳ "+displayName),el("div","ninja-genui-desc",detail));
+    row.append(left);
     row.append(el("span","ninja-genui-tag",event.type==="SUBAGENT_FINISHED"?"Completed":event.type==="SUBAGENT_ERROR"?"Failed":"Running"));
     if(id){const old=wrap.querySelector('[data-subagent-id="'+CSS.escape(id)+'"]');if(old)old.replaceWith(row);}
     wrap.append(row);
   }
-  function reset(){subagentNames.clear();}
-  window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent,reset};
+  const performanceEvents = [];
+  function renderPerformance(parent, metric) {
+    style();performanceEvents.push(metric || {});
+    let card=parent.querySelector(".ninja-performance");
+    if(!card){card=el("section","ninja-genui ninja-performance");card.append(el("div","ninja-genui-head","Execution performance"));card.append(el("div","ninja-genui-body"));parent.append(card);}
+    const body=card.querySelector(".ninja-genui-body");body.replaceChildren();
+    const totals={llmMs:0,apiMs:0,llmCalls:0,apiCalls:0};
+    performanceEvents.forEach(item=>{const stage=String(item.stage||"");const ms=Number(item.elapsed_ms||0);if(stage==="llm_inference"||stage==="llm_agent"){totals.llmMs+=ms;if(stage==="llm_inference")totals.llmCalls+=1;}if(stage==="ninjaone_tool"||stage==="mcp_openapi_read"){totals.apiMs+=ms;totals.apiCalls+=1;}});
+    const grid=el("div","ninja-genui-metrics");
+    grid.append(metricCard("LLM calls",totals.llmCalls),metricCard("LLM time",Math.round(totals.llmMs)+" ms"),metricCard("API time",Math.round(totals.apiMs)+" ms"),metricCard("API operations",totals.apiCalls),metricCard("Token usage","Not exposed by provider"));
+    body.append(grid);
+  }
+  function reset(){subagentNames.clear();performanceEvents.length=0;}
+  window.NinjaAgUi = {renderTeam,renderComponent,renderSubagent,renderPerformance,reset};
 })();
