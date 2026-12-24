@@ -554,9 +554,11 @@ def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=No
                 )
                 agent = next((item for item in team
                               if item.name not in used_names and item.name == preferred), None)
-                if agent is None:
+                if agent is None and preferred is None:
                     agent = next((item for item in team if item.name not in used_names), None)
                 if agent is None:
+                    # Do not label a device lookup as a people specialist (or
+                    # vice versa) merely to fill the fan-out slots.
                     selected = []
                     break
                 selected.append((agent, tc, name, args))
