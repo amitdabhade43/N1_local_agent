@@ -5,13 +5,21 @@ import pytest
 from generative_ui import UI_COMPONENTS, build_ui_spec, extract_ui_evidence
 
 
-def test_extract_ui_evidence_accepts_only_verified_read_tool_names():
+def test_extract_ui_evidence_requires_explicit_live_record_provenance():
     raw = json.dumps({"ok": True, "data": [
         {"id": 7, "systemName": "LAPTOP-7", "status": "HEALTHY"},
     ]})
-    assert extract_ui_evidence("call_api", raw)["records"][0]["systemName"] == "LAPTOP-7"
-    assert extract_ui_evidence("inspect_api", raw)["records"][0]["systemName"] == "LAPTOP-7"
-    assert extract_ui_evidence("mcp__inventory__list_assets", raw)["records"][0]["systemName"] == "LAPTOP-7"
+    # Tool names are not a trust boundary. The registry must declare the
+    # result as live records; unknown and schema/documentation outputs fail closed.
+    assert extract_ui_evidence("call_api", raw) is None
+    assert extract_ui_evidence("inspect_api", raw, result_kind="schema") is None
+    assert extract_ui_evidence("mcp__inventory__list_assets", raw) is None
+    assert extract_ui_evidence(
+        "call_api", raw, result_kind="records"
+    )["records"][0]["systemName"] == "LAPTOP-7"
+    assert extract_ui_evidence(
+        "mcp__inventory__list_assets", raw, result_kind="records"
+    )["records"][0]["systemName"] == "LAPTOP-7"
 
 
 def test_extract_ui_evidence_removes_credential_fields_and_bounds_rows():
@@ -19,7 +27,7 @@ def test_extract_ui_evidence_removes_credential_fields_and_bounds_rows():
         {"id": 1, "name": "Device A", "accessToken": "should-not-leak",
          "nested": {"password": "hidden"}},
     ]})
-    evidence = extract_ui_evidence("call_api", raw)
+    evidence = extract_ui_evidence("call_api", raw, result_kind="records")
     assert evidence is not None
     assert evidence["records"] == [{"id": 1, "name": "Device A"}]
 
