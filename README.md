@@ -107,6 +107,11 @@ The Native agent can call the presentation-only `render_ninja_ui` tool during it
 - `patch_status`
 - `user_access_matrix`
 - `generic_table`
+- `device_detail`
+- `relationship_graph` (shows evidence records without inferring unsupported edges)
+- `investigation_report`
+
+The UI also includes seven specialist cards (Planner, Inventory, People, Access, Policy, Automation and Ticketing), parent/child collaboration cards with task outputs and failures, health/status visualizations, and performance cards for LLM calls, provider-reported token usage, API timing and total duration. Token counts are shown as unavailable when the provider does not report usage; they are never estimated.
 
 The server ignores model-supplied row data and binds the component only to successful, verified read-tool evidence. Sensitive credential-like fields are removed, record/column counts are bounded, and the frontend uses DOM text nodes rather than evaluating HTML or JavaScript. Mutations and approval requests cannot use this presentation tool.
 
