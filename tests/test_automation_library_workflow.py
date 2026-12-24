@@ -133,6 +133,15 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         ):
             return json.loads(core.t_run_library_script(args))
 
+    def test_library_discovery_returns_metadata_without_script_source(self):
+        row = dict(self.script, scriptSource="Write-Host should never be exposed")
+        with patch.object(core, "_automation_script_rows", return_value=[row]):
+            result = json.loads(core.t_list_automation_scripts({"query": "inventory"}))
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["scripts"][0]["id"], 71)
+        self.assertNotIn("scriptSource", json.dumps(result))
+        self.assertIn("never retrieves script source", result["note"])
+
     def test_script_run_is_prepared_for_approval_and_uses_only_library_metadata(self):
         with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
             core, "_device_script_options", return_value=self.options
