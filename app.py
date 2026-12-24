@@ -142,6 +142,8 @@ class AgUiRunRequest(BaseModel):
     """AG-UI RunAgentInput-compatible envelope with local provider selectors."""
     thread_id: str | None = Field(default=None, alias="threadId")
     run_id: str | None = Field(default=None, alias="runId")
+    parent_run_id: str | None = Field(default=None, alias="parentRunId")
+    protocol_version: str | None = Field(default=None, alias="protocolVersion")
     session_id: str | None = None
     provider: str = "foundry"
     model: str | None = None
@@ -1981,7 +1983,8 @@ async def agui_run(req: AgUiRunRequest):
 
         async def execute():
             try:
-                publish(agui_runtime.event("RUN_STARTED", thread_id=thread_id, run_id=run_id))
+                publish(agui_runtime.event("RUN_STARTED", thread_id=thread_id, run_id=run_id,
+                                           parent_run_id=req.parent_run_id))
                 publish(agui_runtime.event("STEP_STARTED", step_name="request_routing"))
                 publish(agui_runtime.event("STATE_SNAPSHOT", snapshot={
                     "sessionId": session_id, "runId": run_id, "status": "running",
