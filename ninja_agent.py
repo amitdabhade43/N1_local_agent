@@ -643,7 +643,7 @@ def _validate_library_script_parameters(script, parameters, options, run_as):
             errors.append(f"Parameter '{key}' must have a scalar value.")
             continue
         rendered = str(value)
-        if any(char in rendered for char in ("\\r", "\\n", "\\x00")):
+        if any(char in rendered for char in ("\r", "\n", "\x00")):
             errors.append(f"Parameter '{key}' contains a prohibited control character.")
             continue
         supplied[canonical] = rendered
@@ -658,7 +658,7 @@ def _validate_library_script_parameters(script, parameters, options, run_as):
             errors.append(f"Required script variable '{names[0]}' has no supplied value or default.")
 
     parameter_string = " ".join(
-        f"{key}={json.dumps(value, ensure_ascii=False) if re.search(r'\\s', value) or any(ch in value for ch in ';&|<>') else value}"
+        f"{key}={json.dumps(value, ensure_ascii=False) if any(ch.isspace() for ch in value) or any(ch in value for ch in ';&|<>') else value}"
         for key, value in supplied.items()
     )
 
@@ -734,6 +734,9 @@ def t_device_scripting_options(a):
 def t_run_library_script(a):
     """Prepare an approval-gated run of an active script already in the NinjaOne library."""
     try:
+        unexpected = set(a) - {"device_id", "script_id", "parameters", "run_as"}
+        if unexpected:
+            return err("Unsupported script execution arguments: " + ", ".join(sorted(unexpected)))
         device_id = int(a.get("device_id"))
         script_id = int(a.get("script_id"))
         if device_id <= 0 or script_id <= 0:
@@ -1062,7 +1065,7 @@ def execute_pending_action(action_id, session_id):
     try:
         if action.get("operation_id") == "runScriptOnDevice":
             body = action.get("body") or {}
-            match = re.fullmatch(r"/v2/device/(\\d+)/script/run", str(action.get("path", "")))
+            match = re.fullmatch(r"/v2/device/(\d+)/script/run", str(action.get("path", "")))
             if (
                 not match or body.get("type") != "SCRIPT"
                 or not isinstance(body.get("id"), int)
@@ -1083,12 +1086,17 @@ def execute_pending_action(action_id, session_id):
             if raw_parameters:
                 # The preparation path already validates declared parameter names.
                 # Reject control characters again at the final execution boundary.
-                if any(char in raw_parameters for char in ("\\r", "\\n", "\\x00")):
+                if any(char in raw_parameters for char in ("\r", "\n", "\x00")):
                     return {"ok": False, "error": "Blocked script execution: parameters contain prohibited control characters."}
             if body.get("runAs"):
-                _, run_as_errors = _validate_library_script_parameters(script, {}, options, body.get("runAs"))
-                if run_as_errors:
-                    return {"ok": False, "error": "Blocked script execution: " + "; ".join(run_as_errors)}
+                credentials = options.get("credentials") or {}
+                allowed_run_as = {str(value) for value in (credentials.get("roles") or [])}
+                allowed_run_as.update(
+                    str(item.get("id")) for item in (credentials.get("credentials") or [])
+                    if isinstance(item, dict) and item.get("id") is not None
+                )
+                if str(body["runAs"]) not in allowed_run_as:
+                    return {"ok": False, "error": "Blocked script execution: the approved run-as value is no longer available for this device."}
         result = http_request(
             action["method"], action["path"], action["query"], action["body"],
             action["media_type"], action.get("headers"), approved=True
