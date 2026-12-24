@@ -1952,7 +1952,7 @@ async def agui_run(req: AgUiRunRequest):
             elif kind in {"task_started", "task_completed", "task_failed"} and item.get("stage") == "subagent":
                 task_id = str(item.get("task_id") or uuid.uuid4())
                 name = str(item.get("message") or "Specialist")
-                name = re.sub(r"\\s+(?:started|completed|failed)$", "", name, flags=re.I)
+                name = re.sub(r"\s+(?:started|completed|failed)$", "", name, flags=re.I)
                 if kind == "task_started":
                     publish(agui_runtime.event("SUBAGENT_STARTED", subagent_run_id=task_id,
                                                name=name, description="Bounded specialist task"))
