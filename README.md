@@ -99,7 +99,7 @@ The AG-UI stream includes run/step lifecycle, tool-call lifecycle, activity snap
 
 ### Generative UI safety model
 
-The Native agent can call the presentation-only `render_ninja_ui` tool during its existing tool loop. This does not make another model request. The model selects from a fixed component catalog:
+The Native agent can call the presentation-only `render_ninja_ui` tool during its existing tool loop. This does not make another model request. The first iteration uses an app-owned declarative schema (`ninjaone.ui.v1`) carried in an AG-UI `CUSTOM` event. It is not yet an A2UI `surfaceUpdate` payload; this keeps the current static frontend and avoids adding a second UI framework. The model selects from a fixed component catalog:
 
 - `device_table`
 - `health_dashboard`
