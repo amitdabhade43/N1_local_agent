@@ -355,7 +355,8 @@ async function send(){
      else if(event.type==='CUSTOM'){
       if(event.name==='ninja.specialist_team')window.NinjaAgUi?.renderTeam(body,event.value);
       else if(event.name==='ninja.generative_ui')window.NinjaAgUi?.renderComponent(body,event.value);\n       else if(event.name==='ninja.performance')window.NinjaAgUi?.renderPerformance(body,event.value);
-      else if(event.name==='ninja.approval')showProgress('Approval request prepared; no change executed.','approval',{activity_event:{kind:'approval_required',action:event.value}});
+      else if(event.name==='ninja.performance')window.NinjaAgUi?.renderPerformance(body,event.value);
+       else if(event.name==='ninja.approval')showProgress('Approval request prepared; no change executed.','approval',{activity_event:{kind:'approval_required',action:event.value}});
      }else if(event.type==='SUBAGENT_STARTED'||event.type==='SUBAGENT_FINISHED'||event.type==='SUBAGENT_ERROR'){
       window.NinjaAgUi?.renderSubagent(body,event);
       showProgress((event.name||'Specialist')+' '+(event.type==='SUBAGENT_STARTED'?'started':event.type==='SUBAGENT_FINISHED'?'completed':'failed'),'subagent');
