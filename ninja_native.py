@@ -86,12 +86,17 @@ def _resume_access_clarification(session_id, reply):
         return None
     candidate = str(reply or "").strip().strip("<>").casefold()
     if not re.fullmatch(r"[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+", candidate):
-        return None
+        available = ", ".join(pending.get("candidates", {}))
+        return (
+            "Identity choice required: reply with one exact email address from the previous "
+            f"candidate list: {available}. No change was prepared."
+        )
     choices = pending.get("candidates", {})
     selected = next((email for email in choices if email.casefold() == candidate), None)
     if selected is None:
         available = ", ".join(choices)
         return (
+            "Identity choice required: "
             f'"{reply.strip()}" does not exactly match any candidate returned by NinjaOne. '
             f"Please choose one of these exact email addresses: {available}. "
             "No change was prepared."
@@ -732,7 +737,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
     q = _text(content)
     hist = _sessions.get(session_id, [])[-6:]
     resumed_access = _resume_access_clarification(session_id, q)
-    if resumed_access and resumed_access.startswith('"'):
+    if resumed_access and resumed_access.startswith("Identity choice required:"):
         _sessions[session_id] = (hist + [
             {"role": "user", "content": q},
             {"role": "assistant", "content": resumed_access},
@@ -826,6 +831,10 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                     "specialists": ["people", "access", "inventory"],
                     "created_at": time.time(),
                 }
+                _sessions[session_id] = (hist + [
+                    {"role": "user", "content": q},
+                    {"role": "assistant", "content": str(write_result)},
+                ])[-12:]
         try:
             prepared = json.loads(write_result)
         except (TypeError, ValueError):
