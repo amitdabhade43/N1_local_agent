@@ -19,6 +19,7 @@ def _sdk():
             RunStartedEvent,
             StepFinishedEvent,
             StepStartedEvent,
+            StateSnapshotEvent,
             SubagentErrorEvent,
             SubagentFinishedEvent,
             SubagentStartedEvent,
@@ -28,6 +29,7 @@ def _sdk():
             ToolCallArgsEvent,
             ToolCallEndEvent,
             ToolCallStartEvent,
+            ToolCallResultEvent,
         )
         from ag_ui.encoder import EventEncoder
     except ImportError as exc:
@@ -59,6 +61,8 @@ def event(event_name: str, **fields: Any) -> Any:
         "TOOL_CALL_START": sdk["ToolCallStartEvent"],
         "TOOL_CALL_ARGS": sdk["ToolCallArgsEvent"],
         "TOOL_CALL_END": sdk["ToolCallEndEvent"],
+        "TOOL_CALL_RESULT": sdk["ToolCallResultEvent"],
+        "STATE_SNAPSHOT": sdk["StateSnapshotEvent"],
         "SUBAGENT_STARTED": sdk["SubagentStartedEvent"],
         "SUBAGENT_FINISHED": sdk["SubagentFinishedEvent"],
         "SUBAGENT_ERROR": sdk["SubagentErrorEvent"],
