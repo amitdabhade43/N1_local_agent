@@ -550,13 +550,17 @@ def _execute_parallel_read_batch(tool_calls, allowed_tools, seen_fingerprints=No
                 preferred = (
                     "access" if "access" in path else
                     "people" if any(token in path for token in ("/user", "/users", "technician", "contact")) else
-                    "inventory" if any(token in path for token in ("/device", "/organization", "/location", "/group")) else
+                    "policy" if "polic" in path else
+                    "tickets" if any(token in path for token in ("ticket", "board")) else
+                    "automation" if any(token in path for token in ("automation", "script")) else
+                    "inventory" if any(token in path for token in (
+                        "/device", "/organization", "/location", "/group",
+                        "software", "patch", "vulnerability", "alert", "activity",
+                    )) else
                     None
                 )
                 agent = next((item for item in team
                               if item.name not in used_names and item.name == preferred), None)
-                if agent is None and preferred is None:
-                    agent = next((item for item in team if item.name not in used_names), None)
                 if agent is None:
                     # Do not label a device lookup as a people specialist (or
                     # vice versa) merely to fill the fan-out slots.
