@@ -224,15 +224,15 @@ class Index:
             # Intent-aware boosts resolve common near-duplicate API operations.
             query_text = str(q or "").casefold()
             operation_id = str(operation_id)
-            if re.search(r"\\b(?:run|execute|launch|invoke)\\b.*\\b(?:script|automation)\\b", query_text):
+            if re.search(r"\b(?:run|execute|launch|invoke)\\b.*\\b(?:script|automation)\\b", query_text):
                 score += {
                     "runScriptOnDevice": 6.0,
                     "requestScriptingOptions": 3.5,
                     "getAutomationScripts": 2.5,
                 }.get(operation_id, 0.0)
-            elif re.search(r"\\b(?:find|search|list|show)\\b.*\\b(?:script|automation)\\b", query_text):
+            elif re.search(r"\b(?:find|search|list|show)\\b.*\\b(?:script|automation)\\b", query_text):
                 score += 5.0 if operation_id == "getAutomationScripts" else 0.0
-            if re.search(r"\\b(?:available|compatible|options)\\b.*\\b(?:script|device)\\b", query_text):
+            if re.search(r"\b(?:available|compatible|options)\\b.*\\b(?:script|device)\\b", query_text):
                 score += 5.0 if operation_id == "requestScriptingOptions" else 0.0
             if score > 0:
                 out.append((score, operation))
@@ -742,10 +742,17 @@ def t_list_automation_scripts(a):
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            output.append({key: row.get(key) for key in (
+            item = {key: row.get(key) for key in (
                 "id", "name", "description", "active", "language", "architecture",
-                "operatingSystems", "scriptParameters", "scriptVariables",
-            ) if key in row})
+                "operatingSystems", "scriptParameters",
+            ) if key in row}
+            item["scriptVariables"] = [
+                {key: variable.get(key) for key in (
+                    "id", "name", "description", "type", "source", "required", "valueList",
+                ) if key in variable}
+                for variable in (row.get("scriptVariables") or []) if isinstance(variable, dict)
+            ]
+            output.append(item)
         return json.dumps({
             "total": len(output),
             "scripts": output[:max(1, min(100, int(a.get("limit", 30))))],
