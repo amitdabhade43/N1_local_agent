@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from openai import OpenAI
 
 import ninja_agent as core
+from generative_ui import UI_TOOL, build_ui_spec, extract_ui_evidence
 
 try:
     MAX_STEPS = max(1, min(int(os.getenv("NINJA_AGENT_MAX_STEPS", "20")), 40))
@@ -55,12 +56,12 @@ def _native_tool_result_succeeded(tool_name, output):
     return verification.get("status") in {"verified", "partial"}
 
 
-def _model_completion(client, model_id, messages, require_tool=False):
+def _model_completion(client, model_id, messages, require_tool=False, tools=None):
     """Call the local OpenAI-compatible model, requiring a function call when supported."""
     kwargs = {
         "model": model_id,
         "messages": messages,
-        "tools": core.TOOLS,
+        "tools": tools if tools is not None else core.TOOLS,
         "temperature": 0,
     }
     if require_tool:
@@ -554,6 +555,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
     def record_activity(event):
         activity.append(event)
         if progress:
+            public_event = {key: value for key, value in event.items() if not key.startswith("_")}
             kind = event.get("kind", "activity")
             tool = event.get("tool") or ""
             labels = {
@@ -569,7 +571,7 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             progress({
                 "stage": "activity",
                 "message": labels.get(kind, "Execution activity"),
-                "activity_event": event,
+                "activity_event": public_event,
             })
 
     q = _text(content)
@@ -675,7 +677,13 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
     clarification_guidance = _CLARIFICATION_GUIDANCE if _has_pending_clarification(hist) else ""
     specialist = core.specialist_for_request(q)
     system = (core.SYSTEM + core.specialist_instructions(q) + core.candidates(q)
-              + clarification_guidance + ("\n/no_think" if core.NO_THINK else ""))
+              + clarification_guidance
+              + "\n\nGenerative UI policy: After successful read-only NinjaOne API results, "
+                "you may call render_ninja_ui once when a structured component materially improves "
+                "the answer. Choose only an approved component. Never include records in its arguments; "
+                "the server binds verified API evidence. Never call it for mutations, approval requests, "
+                "schema-only results, or without successful live API evidence. It is presentation-only. "
+              + ("\n/no_think" if core.NO_THINK else ""))
     msgs = [{"role": "system", "content": system}] + hist + [{"role": "user", "content": content}]
     answer = "I couldn't finish within the step limit. Try a more specific question."
     max_steps = min(MAX_STEPS, max(1, int(specialist.max_iterations)))
@@ -696,7 +704,8 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
         inference_started = time.perf_counter()
         require_tool = bool(nudged and not called and _requires_ninjaone_tool(q))
         m = _model_completion(
-            _client(base, api_key), model_id, msgs, require_tool=require_tool
+            _client(base, api_key), model_id, msgs, require_tool=require_tool,
+            tools=[*core.TOOLS, UI_TOOL],
         )
         record_activity({"kind": "metric", "stage": "llm_inference",
                          "elapsed_ms": round((time.perf_counter() - inference_started) * 1000, 1)})
@@ -721,6 +730,10 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 emit(f'Received a response from {tc[0]}.', 'result')
                 result_event = {"kind": "result", "tool": tc[0], "result": out[:2500]}
                 result_ok = _native_tool_result_succeeded(tc[0], out)
+                if result_ok is True:
+                    ui_evidence = extract_ui_evidence(tc[0], out)
+                    if ui_evidence:
+                        result_event["_ui_evidence"] = ui_evidence
                 if result_ok is not None:
                     result_event["success"] = result_ok
                     result_event["verification"] = core.verify_tool_result(tc[0], out)
@@ -784,14 +797,47 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
                 "concurrency_limit": 2,
                 "tools": [tc.function.name for tc in m.tool_calls],
             })
+        ui_rendered = False
         for tc in m.tool_calls:
-            emit(f"Calling NinjaOne operation: {tc.function.name}", "tool")
-            tool_started = time.perf_counter()
+            tool_name = tc.function.name
             try:
                 args = json.loads(tc.function.arguments or "{}")
+                if not isinstance(args, dict):
+                    args = {}
             except (TypeError, ValueError):
                 args = {}
-            record_activity({"kind": "call", "tool": tc.function.name, "arguments": args})
+
+            if tool_name == "render_ninja_ui":
+                evidence = [
+                    item["_ui_evidence"] for item in activity
+                    if item.get("kind") == "result" and item.get("success") is True
+                    and isinstance(item.get("_ui_evidence"), dict)
+                ]
+                component = None if _is_mutation_request(q) else build_ui_spec(args, evidence)
+                if component:
+                    record_activity({"kind": "generative_ui", "component": component})
+                    tool_output = json.dumps({
+                        "ok": True, "component": component["component"],
+                        "record_count": component["metrics"]["records"],
+                    })
+                    answer = core.clean(m.content) or (
+                        f"Displayed {component['metrics']['records']} verified NinjaOne records "
+                        f"in the {component['component'].replace('_', ' ')} component."
+                    )
+                    msgs.append({"role": "tool", "tool_call_id": tc.id, "content": tool_output})
+                    ui_rendered = True
+                    break
+                tool_output = json.dumps({
+                    "ok": False,
+                    "error": "No eligible verified read-only API evidence is available for a UI component. "
+                             "Do not invent records; continue with a text answer.",
+                })
+                msgs.append({"role": "tool", "tool_call_id": tc.id, "content": tool_output})
+                continue
+
+            emit(f"Calling NinjaOne operation: {tool_name}", "tool")
+            tool_started = time.perf_counter()
+            record_activity({"kind": "call", "tool": tool_name, "arguments": args})
             fingerprint = hashlib.sha256(json.dumps(
                 [tc.function.name, args], sort_keys=True, default=str
             ).encode("utf-8")).hexdigest()
@@ -810,6 +856,10 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             emit(f"Received a response from {tc.function.name}.", "result")
             result_event = {"kind": "result", "tool": tc.function.name, "result": out[:2500]}
             result_ok = _native_tool_result_succeeded(tc.function.name, out)
+            if result_ok is True:
+                ui_evidence = extract_ui_evidence(tc.function.name, out)
+                if ui_evidence:
+                    result_event["_ui_evidence"] = ui_evidence
             if result_ok is not None:
                 result_event["success"] = result_ok
                 result_event["verification"] = core.verify_tool_result(tc.function.name, out)
@@ -824,6 +874,12 @@ def _run_inner(session_id, model_id, content, base, progress=None, api_key=None,
             except (ValueError, AttributeError):
                 pass
             msgs.append({"role": "tool", "tool_call_id": tc.id, "content": out})
+        if ui_rendered:
+            break
+    # Private evidence is used only to bind the generative component. It is not
+    # returned in ordinary activity payloads or exposed as a second data channel.
+    for item in activity:
+        item.pop("_ui_evidence", None)
     approval_events = [item for item in activity if item.get("kind") == "approval_required"]
     live_api_results = [
         item for item in activity
