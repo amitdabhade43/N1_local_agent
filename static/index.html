@@ -200,7 +200,7 @@ function renderApprovalCard(parent,action){
    if(!response.ok)throw new Error(result.detail||result.error||'Request failed');
    const ok=decision==='approve'?!!result.ok:!!result.ok;
    const scriptSubmitted=decision==='approve'&&result.execution_status==='submitted';
-   pending.textContent=decision==='approve()'?'':(decision==='approve'?(ok?(scriptSubmitted?'SUBMITTED':'EXECUTED'):'EXECUTION FAILED'):(ok?'REJECTED':'REJECTION FAILED'));
+   pending.textContent=decision==='approve'?(ok?(scriptSubmitted?'SUBMITTED':'EXECUTED'):'EXECUTION FAILED'):(ok?'REJECTED':'REJECTION FAILED');
    pending.className='approval-pill '+(ok?(decision==='approve'?'success':'rejected'):'failed');
    status.textContent=decision==='approve'
     ?(ok?(scriptSubmitted?'NinjaOne accepted the script-run request. Script completion is not yet verified.':'NinjaOne confirmed the change.'):'The change was not confirmed: '+(result.error||result.message||'Unknown error'))
