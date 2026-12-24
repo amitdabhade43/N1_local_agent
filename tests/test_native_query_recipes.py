@@ -1,6 +1,7 @@
 import json
 
 import ninja_agent
+import ninja_native
 
 
 def test_technician_role_count_counts_unique_members_not_duplicate_role_memberships(monkeypatch):
@@ -248,3 +249,85 @@ def test_person_first_device_access_rejects_non_object_write_validator_response(
 
     assert "validator returned a non-object response" in answer
     assert "No change was prepared" in answer
+
+
+def test_accessible_device_list_phrase_resolves_person_through_native_preflight(monkeypatch):
+    user = {
+        "id": 31,
+        "firstName": "Rene",
+        "lastName": "Piuk",
+        "email": "rene.piuk@example.com",
+        "accessibleDeviceIds": [101, 102],
+        "assignedDeviceIds": [103],
+        "match": 1.0,
+    }
+    devices = ninja_agent.FetchRows([
+        {"id": 101, "systemName": "RENE-LAPTOP-01"},
+        {"id": 102, "systemName": "RENE-DESKTOP-02"},
+        {"id": 103, "systemName": "RENE-ASSIGNED-ONLY"},
+    ])
+    device_operation = {
+        "id": "getDevices",
+        "method": "GET",
+        "path": "/v2/devices",
+    }
+    resolve_calls = []
+    fetch_calls = []
+
+    def fake_resolve(arguments):
+        resolve_calls.append(arguments)
+        assert arguments == {"kind": "end_user", "name": "rene"}
+        return json.dumps({"matches": [user], "total_matches": 1})
+
+    def fake_fetch(operation, path, query):
+        fetch_calls.append((operation, path, query))
+        return devices
+
+    monkeypatch.setattr(ninja_agent, "t_resolve", fake_resolve)
+    monkeypatch.setattr(
+        ninja_agent, "op_by_path",
+        lambda path: device_operation if path == "/v2/devices" else None,
+    )
+    monkeypatch.setattr(ninja_agent, "fetch", fake_fetch)
+    monkeypatch.setattr(ninja_native, "_ensure", lambda: None)
+
+    result = ninja_native._try_fast_path(
+        "session-access-list-regression",
+        "I want List of accessible devices of Rene",
+    )
+
+    assert result is not None
+    answer, activity = result
+    assert "Accessible devices (2)" in answer
+    assert "RENE-LAPTOP-01 (ID 101)" in answer
+    assert "RENE-DESKTOP-02 (ID 102)" in answer
+    assert "Assigned devices (1)" in answer
+    assert "RENE-ASSIGNED-ONLY (ID 103)" in answer
+    assert resolve_calls == [{"kind": "end_user", "name": "rene"}]
+    assert fetch_calls == [(device_operation, "/v2/devices", {})]
+    assert activity[0]["tool"] == "fast_path"
+
+
+def test_accessible_device_list_phrase_with_for_uses_the_person_tail(monkeypatch):
+    user = {
+        "id": 31,
+        "firstName": "Rene",
+        "lastName": "Piuk",
+        "accessibleDeviceIds": [],
+        "assignedDeviceIds": [],
+        "match": 1.0,
+    }
+    calls = []
+
+    def fake_resolve(arguments):
+        calls.append(arguments)
+        return json.dumps({"matches": [user], "total_matches": 1})
+
+    monkeypatch.setattr(ninja_agent, "t_resolve", fake_resolve)
+    monkeypatch.setattr(ninja_agent, "op_by_path", lambda _path: None)
+
+    answer = ninja_agent.fast_path("List of accessible devices for Rene")
+
+    assert "NinjaOne device-access details for Rene Piuk" in answer
+    assert "Accessible devices (0)" in answer
+    assert calls == [{"kind": "end_user", "name": "rene"}]
