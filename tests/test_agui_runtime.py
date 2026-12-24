@@ -18,6 +18,7 @@ def test_run_started_event_is_encoded_as_ag_ui_sse():
     assert payload["type"] == "RUN_STARTED"
     assert payload["threadId"] == "thread-1"
     assert payload["runId"] == "run-1"
+    assert payload["protocolVersion"] == "1.0"
 
 
 def test_custom_generative_ui_event_preserves_typed_payload():
