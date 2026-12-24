@@ -2005,6 +2005,7 @@ async def agui_run(req: AgUiRunRequest):
 
         async def execute():
             try:
+                run_started_at = time.perf_counter()
                 publish(agui_runtime.event("RUN_STARTED", thread_id=thread_id, run_id=run_id,
                                            parent_run_id=req.parent_run_id))
                 publish(agui_runtime.event("STEP_STARTED", step_name="request_routing"))
@@ -2044,6 +2045,10 @@ async def agui_run(req: AgUiRunRequest):
                     "sessionId": session_id, "runId": run_id, "status": "completed",
                     "backend": os.getenv("AGENT_BACKEND", "mcp").lower(),
                     "provider": provider, "model": chosen_model,
+                }))
+                publish(agui_runtime.custom("ninja.performance", {
+                    "stage": "run_total",
+                    "elapsed_ms": round((time.perf_counter() - run_started_at) * 1000, 1),
                 }))
                 publish(agui_runtime.event("RUN_FINISHED", thread_id=thread_id, run_id=run_id,
                     result={"session_id": session_id, "answer": answer,
