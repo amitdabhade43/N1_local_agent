@@ -652,10 +652,9 @@ def _device_script_options(device_id, language=None):
     if not operation or operation.get("method") != "GET":
         raise RuntimeError("The official OpenAPI catalog does not contain device scripting options.")
     path = operation["path"].replace("{id}", quote(str(device_id), safe=""))
-    # Do not apply the optional language filter here. We need the complete device
-    # response, especially credentials.roles, independently of script language.
+    query = {"lang": language} if language else {}
     _cache.clear()
-    result = http_get(path, {})
+    result = http_get(path, query)
     if isinstance(result, dict) and isinstance(result.get("data"), dict):
         result = result["data"]
     if not isinstance(result, dict):
