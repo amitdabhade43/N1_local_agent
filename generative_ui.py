@@ -69,6 +69,9 @@ def _clean_scalar(value: Any) -> Any:
         if isinstance(value, str):
             return value[:500]
         return value
+    # Lists of plain values (operating systems, architectures) stay visible.
+    if isinstance(value, list) and all(isinstance(v, (str, int, float)) for v in value):
+        return ", ".join(str(v) for v in value)[:500]
     return None
 
 
@@ -123,7 +126,9 @@ def extract_ui_evidence(
             cleaned.append(item)
     if not cleaned:
         return None
-    return {"source_tool": tool_name, "records": cleaned}
+    total = payload.get("total") if isinstance(payload, dict) else None
+    total = total if isinstance(total, int) else len(rows)
+    return {"source_tool": tool_name, "records": cleaned, "total": total}
 
 
 
@@ -157,6 +162,8 @@ def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dic
         component = "generic_table"
 
     title = "Results"
+    if {item.get("source_tool") for item in evidence} == {"list_automation_scripts"}:
+        title = "Automation scripts"
     if has_time and has_event:
         title = "Event history"
     elif len(records) == 1 and detail_intent:
@@ -165,7 +172,7 @@ def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dic
     return {
         "component": component,
         "title": title,
-        "description": "Automatically selected from the request and verified tool data.",
+        "description": "",
         "columns": columns,
     }
 
@@ -185,6 +192,9 @@ def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> 
         rows = item.get("records")
         if isinstance(rows, list):
             records.extend(row for row in rows if isinstance(row, dict))
+    total = max(len(records), sum(
+        item.get("total", 0) for item in evidence if isinstance(item, dict)
+    ))
     records = records[:50]
     if not records:
         return None
@@ -204,7 +214,8 @@ def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> 
         "status", "health", "overallstatus", "devicehealth", "state"
     }), None)
     partial = any(item.get("verification_status") == "partial" for item in evidence if isinstance(item, dict))
-    metrics = {"records": len(records)}
+    partial = partial or total > len(records)
+    metrics = {"records": len(records), "total": total}
     if status_key:
         counts: dict[str, int] = {}
         for row in records:

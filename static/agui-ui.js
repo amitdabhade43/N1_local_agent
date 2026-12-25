@@ -164,7 +164,7 @@
     const body = el("div","ninja-genui-body");
     const metrics = spec.metrics || {};
     const metricGrid = el("div","ninja-genui-metrics");
-    metricGrid.append(metricCard("Records",metrics.records ?? records.length));
+    metricGrid.append(metricCard(metrics.total > records.length ? "Shown of " + metrics.total : "Records",metrics.records ?? records.length));
     if (metrics.status_counts && typeof metrics.status_counts === "object") {
       Object.entries(metrics.status_counts).slice(0,4).forEach(([key,value])=>metricGrid.append(metricCard(key,value)));
     }
@@ -214,16 +214,7 @@
       });
       body.append(timeline);
     } else if (columns.length) {
-      const tableWrap=el("div","ninja-genui-tablewrap"),table=el("table"),thead=el("thead"),hr=el("tr");
-      columns.forEach(key=>hr.append(el("th","",key)));
-      thead.append(hr);table.append(thead);
-      const tbody=el("tbody");
-      records.forEach(record=>{
-        const tr=el("tr");
-        columns.forEach(key=>tr.append(el("td","",record && Object.prototype.hasOwnProperty.call(record,key)?record[key]:"—")));
-        tbody.append(tr);
-      });
-      table.append(tbody);tableWrap.append(table);body.append(tableWrap);
+      body.append(dataTable(columns, records));
     } else {
       body.append(el("p","ninja-genui-desc","The verified response contained no displayable columns."));
     }
@@ -231,6 +222,47 @@
     wrap.append(head,body,el("div","ninja-genui-foot",
       (spec.component.replaceAll("_"," ")+" · "+records.length+" record(s) · "+(sourceText||"verified NinjaOne read result"))));
     parent.append(wrap);
+  }
+  // Searchable table that starts with 10 rows.
+  function dataTable(columns, records) {
+    const nameKey = columns.find(k => k === "name" || k === "systemName");
+    const used = columns.filter(k => records.some(r => r[k] !== undefined && r[k] !== null && r[k] !== ""));
+    const keys = nameKey ? [nameKey, ...used.filter(k => k !== nameKey)] : used;
+    const label = k => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
+    const show = (k, v) => {
+      if (v === undefined || v === null || v === "") return "—";
+      if (typeof v === "boolean") return v ? "Yes" : "No";
+      if (typeof v === "number" && v > 1e9 && v < 1e11 && /(On|Time|At|Date)$/.test(k)) return new Date(v * 1000).toLocaleDateString();
+      return v;
+    };
+    const box = el("div"), search = el("input"), count = el("span", "ninja-genui-desc");
+    const tableWrap = el("div", "ninja-genui-tablewrap"), table = el("table"), thead = el("thead"), tr = el("tr"), tbody = el("tbody");
+    const more = el("button", "", "Show all");
+    search.type = "search"; search.placeholder = "Filter…"; search.setAttribute("aria-label", "Filter results");
+    search.style.cssText = "width:100%;max-width:260px;margin:8px 10px 8px 0;padding:5px 9px";
+    more.type = "button"; more.style.cssText = "margin-top:8px;padding:4px 12px";
+    keys.forEach(k => { const th = el("th", "", label(k)); th.style.overflowWrap = "normal"; tr.append(th); });
+    thead.append(tr); table.append(thead, tbody); tableWrap.append(table);
+    table.style.cssText = "word-break:normal;overflow-wrap:normal";
+    let all = false;
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      const hits = records.filter(r => !q || keys.some(k => String(show(k, r[k])).toLowerCase().includes(q)));
+      const visible = all ? hits : hits.slice(0, 10);
+      tbody.replaceChildren(...visible.map(r => {
+        const row = el("tr");
+        keys.forEach(k => { const td = el("td", "", show(k, r[k])); td.style.cssText = "word-break:normal;overflow-wrap:normal"; row.append(td); });
+        return row;
+      }));
+      count.textContent = visible.length + " of " + hits.length;
+      more.hidden = hits.length <= 10;
+      more.textContent = all ? "Show fewer" : "Show all " + hits.length;
+    };
+    search.oninput = draw;
+    more.onclick = () => { all = !all; draw(); };
+    draw();
+    box.append(search, count, tableWrap, more);
+    return box;
   }
   function operationField(label, value) {
     const row = el("div", "ninja-operation-field");
