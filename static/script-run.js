@@ -30,6 +30,25 @@
     card.append(el("b", "Run script", "display:block;margin-bottom:8px"), field("Operating system", os), field("Script", script), params,
       field("Run as", runAs), runNote, field("Devices (example: PC-01, 32, PC-03, or one per line)", targets), review, note, approval);
     parent.append(card);
+    const signIn = el("button", "Sign in to NinjaOne", "padding:5px 12px;margin-bottom:8px"), who = el("div", "", "margin-bottom:8px");
+    signIn.type = "button";
+    const signOut = el("button", "Sign out", "padding:3px 10px;margin-bottom:8px");
+    signOut.type = "button"; card.firstChild.after(who, signIn, signOut);
+    const auth = async step => (await fetch("/api/ninja-auth/" + step, { method: "POST" })).json();
+    const refresh = async () => {
+      const ok = (await auth("status")).signed_in;
+      who.textContent = ok ? "Signed in to NinjaOne." : "Not signed in. Sign in before approving a run.";
+      signIn.hidden = ok; signOut.style.display = ok ? "" : "none";
+      return ok;
+    };
+    signIn.onclick = async () => {
+      window.open((await auth("login")).url, "_blank", "noopener");
+      const timer = setInterval(async () => {
+        if (!card.isConnected || await refresh()) { clearInterval(timer); if (card.isConnected) loadRunAs(); }
+      }, 2000);
+    };
+    signOut.onclick = async () => { await auth("logout"); await refresh(); loadRunAs(); };
+    refresh();
     let list = [];
     const refs = () => targets.value.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
     const inputs = () => [...params.querySelectorAll("[data-name]")];

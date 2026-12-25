@@ -30,6 +30,8 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 import n1_security
+from fastapi.responses import HTMLResponse
+import user_auth
 import ninja_native  # after load_dotenv so NINJA_* settings from .env are visible
 import agui_runtime
 from foundry_discovery import discover_foundry, is_vision_model
@@ -98,6 +100,7 @@ app = FastAPI(title="NinjaOne Local Expert Agent")
 # Token auth + Host allowlist + token-bearing "/" and studio routes.
 # Must run before the /static mount so the explicit studio route wins.
 API_TOKEN = n1_security.install(app, HOST)
+app.add_middleware(user_auth.BrowserMiddleware)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 mcp_client = MultiServerMCPClient({
@@ -1723,6 +1726,11 @@ async def list_tools():
 async def approve_native_action(action_id: str, req: ActionApprovalRequest):
     backend = os.getenv("AGENT_BACKEND", "mcp").lower()
     if backend == "native":
+        pending = ninja_native.core._pending_actions.get(action_id) or {}
+        if (pending.get("method") == "POST" and user_auth.USER_PATHS.match(pending.get("path", ""))
+                and not user_auth.signed_in()):
+            # Checked before the request is consumed, so it can be approved after signing in.
+            raise HTTPException(status_code=409, detail="Sign in to NinjaOne (type: run script), then approve again.")
         result = await asyncio.to_thread(
             ninja_native.core.execute_pending_action, action_id, req.session_id
         )
@@ -1758,6 +1766,28 @@ class ScriptRunRequest(BaseModel):
     device_id: int = 0
     script_name: str = ""
     since: float = 0
+
+
+@app.post("/api/ninja-auth/{step}")
+async def ninja_auth(step: str):
+    ninja_native._ensure()
+    if step == "login":
+        return {"url": user_auth.login_url()}
+    if step == "logout":
+        user_auth.logout()
+        ninja_native.core._cache.clear()
+    return {"signed_in": user_auth.signed_in()}
+
+
+@app.get("/oauth/callback", include_in_schema=False)
+async def oauth_callback(code: str = "", state: str = ""):
+    try:
+        await asyncio.to_thread(user_auth.complete, code, state)
+        ninja_native.core._cache.clear()
+        message = "Signed in to NinjaOne. You can close this tab."
+    except Exception:
+        message = "Sign-in failed. Close this tab and try again."
+    return HTMLResponse("<p>" + message + "</p>")
 
 
 @app.post("/api/script-run/{step}")

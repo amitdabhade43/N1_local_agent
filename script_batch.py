@@ -1,6 +1,7 @@
 """One-approval library script runs across many devices, built on the per-device guards."""
 import json, secrets, threading, time
 import ninja_agent as core
+import user_auth
 
 MAX_DEVICES = 25
 _batches, _lock = {}, threading.Lock()
@@ -97,6 +98,8 @@ def decide(batch_id, session_id, approve):
             raise ValueError("Approval request not found or already used.")
         if approve and "management" not in core.SCOPE.lower().split():
             raise ValueError("NINJA_SCOPE needs 'management'. The request is still pending.")
+        if approve and not user_auth.signed_in():
+            raise ValueError("Sign in to NinjaOne, then approve again. The request is still pending.")
         _batches.pop(batch_id)
     results = []
     for item in batch["items"]:

@@ -11,6 +11,7 @@ from collections import Counter
 from urllib.parse import quote
 
 import requests
+import user_auth
 from openai import OpenAI
 from agent_runtime import AgentDefinition, AgentRegistry, EventBus, RuntimeEvent, SkillRegistry, SubagentManager, TaskRegistry, ToolDefinition, ToolRegistry
 from ninja_openapi import (build_operations, describe_operation, operation_document, validate_payload, is_delete_operation, operation_field_entries, build_field_catalog, compare_spec_documents, schema_field_entries, expand_refs)
@@ -340,12 +341,17 @@ def http_request(method, path, query=None, body=None, media_type="application/js
 
     query = query or {}
     key = (method, path, json.dumps(query, sort_keys=True), json.dumps(body, sort_keys=True, default=str),
-           json.dumps(extra_headers or {}, sort_keys=True))
+           json.dumps(extra_headers or {}, sort_keys=True),
+           user_auth.browser.get() if user_auth.USER_PATHS.match(path) else "")
     hit = _cache.get(key) if method == "GET" else None
     if hit and time.time() - hit[0] < TTL:
         return hit[1]
 
-    headers = {"Authorization": "Bearer " + token(), "Accept": "application/json"}
+    user_call = bool(user_auth.USER_PATHS.match(path))
+    bearer = user_auth.access_token() if user_call else None
+    if user_call and method == "POST" and not bearer:
+        raise ValueError("Sign in to NinjaOne first: running scripts needs a technician sign-in.")
+    headers = {"Authorization": "Bearer " + (bearer or token()), "Accept": "application/json"}
     for name, value in (extra_headers or {}).items():
         if name.lower() in {"authorization", "cookie", "host", "content-length"}:
             raise ValueError(f"Header '{name}' cannot be overridden.")
@@ -366,8 +372,14 @@ def http_request(method, path, query=None, body=None, media_type="application/js
     for attempt in (0, 1):
         response = requests.request(method, BASE + path, **kwargs)
         if response.status_code == 401 and attempt == 0:
-            _tok["v"] = None
-            kwargs["headers"]["Authorization"] = "Bearer " + token()
+            if bearer:
+                fresh = user_auth.access_token(force=True)
+                if not fresh:
+                    break
+            else:
+                _tok["v"] = None
+                fresh = token()
+            kwargs["headers"]["Authorization"] = "Bearer " + fresh
             continue
         break
     response.raise_for_status()
