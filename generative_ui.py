@@ -114,7 +114,7 @@ def extract_ui_evidence(
         return None
     rows = _find_rows(payload)
     cleaned: list[dict[str, Any]] = []
-    for row in rows[:50]:
+    for row in rows[:200]:
         item: dict[str, Any] = {}
         for key, value in list(row.items())[:40]:
             if _is_sensitive(key):
@@ -140,7 +140,7 @@ def choose_ui_presentation(question: str, evidence: list[dict[str, Any]]) -> dic
         row for item in evidence if isinstance(item, dict)
         for row in (item.get("records") if isinstance(item.get("records"), list) else [])
         if isinstance(row, dict)
-    ][:50]
+    ][:200]
     if not records:
         return None
 
@@ -195,7 +195,7 @@ def build_ui_spec(arguments: dict[str, Any], evidence: list[dict[str, Any]]) -> 
     total = max(len(records), sum(
         item.get("total", 0) for item in evidence if isinstance(item, dict)
     ))
-    records = records[:50]
+    records = records[:200]
     if not records:
         return None
     available = []

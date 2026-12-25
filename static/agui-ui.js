@@ -130,7 +130,7 @@
     const allowed = new Set(["device_table","health_dashboard","activity_timeline","patch_status","user_access_matrix","generic_table","device_detail","relationship_graph","investigation_report","operation_result"]);
     if (!allowed.has(spec.component) || !Array.isArray(spec.records)) return;
     const columns = Array.isArray(spec.columns) ? spec.columns.slice(0,8) : [];
-    const records = spec.records.slice(0,50);
+    const records = spec.records.slice(0,200);
     if (spec.component === "operation_result") {
       const result = records[0] || {};
       const wrap = el("section", "ninja-genui ninja-operation-result");
@@ -237,31 +237,39 @@
     };
     const box = el("div"), search = el("input"), count = el("span", "ninja-genui-desc");
     const tableWrap = el("div", "ninja-genui-tablewrap"), table = el("table"), thead = el("thead"), tr = el("tr"), tbody = el("tbody");
-    const more = el("button", "", "Show all");
+    const pager = el("div"), prev = el("button", "", "‹ Previous"), next = el("button", "", "Next ›"), pageText = el("span", "ninja-genui-desc");
     search.type = "search"; search.placeholder = "Filter…"; search.setAttribute("aria-label", "Filter results");
     search.style.cssText = "width:100%;max-width:260px;margin:8px 10px 8px 0;padding:5px 9px";
-    more.type = "button"; more.style.cssText = "margin-top:8px;padding:4px 12px";
+    pager.style.cssText = "display:flex;align-items:center;gap:10px;margin-top:8px";
+    [prev, next].forEach(b => { b.type = "button"; b.style.cssText = "padding:4px 12px"; });
+    pager.append(prev, pageText, next);
     keys.forEach(k => { const th = el("th", "", label(k)); th.style.overflowWrap = "normal"; tr.append(th); });
     thead.append(tr); table.append(thead, tbody); tableWrap.append(table);
     table.style.cssText = "word-break:normal;overflow-wrap:normal";
-    let all = false;
+    let page = 0;
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       const hits = records.filter(r => !q || keys.some(k => String(show(k, r[k])).toLowerCase().includes(q)));
-      const visible = all ? hits : hits.slice(0, 10);
+      const pages = Math.max(1, Math.ceil(hits.length / 10));
+      page = Math.max(0, Math.min(page, pages - 1));
+      const visible = hits.slice(page * 10, page * 10 + 10);
       tbody.replaceChildren(...visible.map(r => {
         const row = el("tr");
         keys.forEach(k => { const td = el("td", "", show(k, r[k])); td.style.cssText = "word-break:normal;overflow-wrap:normal"; row.append(td); });
         return row;
       }));
-      count.textContent = visible.length + " of " + hits.length;
-      more.hidden = hits.length <= 10;
-      more.textContent = all ? "Show fewer" : "Show all " + hits.length;
+      count.textContent = hits.length + (hits.length === 1 ? " match" : " matches");
+      pageText.textContent = "Page " + (page + 1) + " of " + pages;
+      prev.disabled = page === 0; next.disabled = page >= pages - 1;
+      prev.style.opacity = prev.disabled ? ".45" : "1"; next.style.opacity = next.disabled ? ".45" : "1";
+      pager.hidden = pages === 1;
+      if (pages === 1) pager.style.display = "none"; else pager.style.display = "flex";
     };
-    search.oninput = draw;
-    more.onclick = () => { all = !all; draw(); };
+    search.oninput = () => { page = 0; draw(); };
+    prev.onclick = () => { page--; draw(); };
+    next.onclick = () => { page++; draw(); };
     draw();
-    box.append(search, count, tableWrap, more);
+    box.append(search, count, tableWrap, pager);
     return box;
   }
   function operationField(label, value) {

@@ -779,7 +779,8 @@ def t_list_automation_scripts(a):
             if not isinstance(row, dict):
                 continue
             item = {key: row.get(key) for key in (
-                "id", "name", "description", "active", "language", "architecture",
+                "id", "name", "categoryName", "category", "categories", "categoryId",
+                "description", "active", "language", "architecture",
                 "operatingSystems", "scriptParameters", "createdOn",
             ) if key in row}
             item["scriptVariables"] = [

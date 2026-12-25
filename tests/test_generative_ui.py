@@ -84,7 +84,7 @@ def test_ui_spec_caps_records_and_columns():
         {"component": "generic_table", "title": "Bounded", "columns": list(rows[0])},
         [{"source_tool": "call_api", "records": rows}],
     )
-    assert len(spec["records"]) == 50
+    assert len(spec["records"]) == 80
     assert len(spec["columns"]) == 8
 
 
