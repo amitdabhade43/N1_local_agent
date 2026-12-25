@@ -104,6 +104,7 @@ small{color:var(--muted)}
 </div>
 <script src="/static/agui-ui.js"></script>
 <script src="/static/agui-trace.js"></script>
+<script src="/static/script-run.js"></script>
 <script>
 const chat=document.getElementById('chat'), message=document.getElementById('message');
 const model=document.getElementById('model'), provider=document.getElementById('provider'), imageInput=document.getElementById('image');
@@ -320,6 +321,11 @@ function activityKey(item){try{return JSON.stringify(item)}catch{return String(i
 async function send(){
  if(busy)return;
  const text=message.value.trim();if(!text&&!selectedImage)return;
+ if(!selectedImage&&/^run\s+(a\s+)?script$/i.test(text)){
+  addMessage('user',text);message.value='';
+  sessionId=sessionId||'ui-'+Date.now().toString(36)+Math.random().toString(36).slice(2);
+  window.NinjaScriptRun.mount(addMessage('assistant','').querySelector('.message-body'),sessionId);return;
+ }
  if(!model.value){alert('No model is selected for this provider. Configure the provider, then refresh its models.');return}
  if(selectedImage&&model.selectedOptions[0]?.dataset.vision!=='true'){alert('Select a discovered vision-capable model to send an image.');return}
  busy=true;document.getElementById('sendBtn').disabled=true;

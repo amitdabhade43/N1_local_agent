@@ -1,0 +1,107 @@
+"""One-approval library script runs across many devices, built on the per-device guards."""
+import json, secrets, threading, time
+import ninja_agent as core
+
+MAX_DEVICES = 25
+_batches, _lock = {}, threading.Lock()
+
+
+def scripts():
+    return [{"id": s.get("id"), "name": s.get("name"), "language": s.get("language"),
+             "variables": [v for v in (s.get("scriptVariables") or []) if isinstance(v, dict)]}
+            for s in core._automation_script_rows() if s.get("active") is True]
+
+
+def _resolve(ref):
+    """Accept a device ID or an exact system name."""
+    ref = str(ref).strip()
+    if ref.isdigit():
+        row = core.http_get(f"/v2/device/{ref}", {})
+        row = row.get("data", row) if isinstance(row, dict) else {}
+        rows = [row] if str(row.get("id")) == ref else []
+    else:
+        found = json.loads(core.t_resolve({"kind": "device", "name": ref}))
+        rows = [r for r in found.get("matches", [])
+                if str(r.get("systemName") or r.get("name", "")).casefold() == ref.casefold()]
+    if len(rows) != 1:
+        raise ValueError(f"'{ref}' matched {len(rows)} devices. Use an exact system name or device ID.")
+    return {"id": int(rows[0]["id"]), "name": rows[0].get("systemName") or rows[0].get("name") or ref}
+
+
+def devices(refs):
+    refs = [r for r in (str(x).strip() for x in refs) if r]
+    if not 1 <= len(refs) <= MAX_DEVICES:
+        raise ValueError(f"Enter 1 to {MAX_DEVICES} devices.")
+    return list({d["id"]: d for d in map(_resolve, refs)}.values())
+
+
+def options(script_id, refs):
+    script, found, roles = core._script_by_id(script_id), devices(refs), None
+    for device in found:
+        data = core._device_script_options(device["id"], script.get("language"))
+        creds = data.get("credentials") or {}
+        have = {str(r): str(r) for r in creds.get("roles") or []}
+        have.update({str(c["id"]): str(c.get("name") or c["id"])
+                     for c in creds.get("credentials") or [] if c.get("id") is not None})
+        roles = have if roles is None else {k: v for k, v in roles.items() if k in have}
+    return {"devices": found, "run_as": [{"id": k, "name": v} for k, v in (roles or {}).items()]}
+
+
+def prepare(session_id, script_id, refs, parameters, run_as):
+    """All or nothing: if any device fails validation, no approval is left pending."""
+    found, ready, errors = devices(refs), [], []
+    previous = getattr(core._active_session, "value", None)
+    core._active_session.value = session_id
+    try:
+        for device in found:
+            args = {"device_id": device["id"], "script_id": int(script_id), "parameters": parameters}
+            if run_as:
+                args["run_as"] = run_as
+            out = json.loads(core.t_run_library_script(args))
+            if out.get("approval_required"):
+                ready.append(dict(device, action_id=out["action_id"]))
+            else:
+                detail = out.get("details")
+                errors.append(f"{device['name']}: " + ("; ".join(map(str, detail)) if detail else str(out.get("error"))))
+    finally:
+        core._active_session.value = previous
+    if errors:
+        for item in ready:
+            core.reject_pending_action(item["action_id"], session_id)
+        raise ValueError(" | ".join(errors))
+    batch_id = secrets.token_urlsafe(16)
+    name = core._script_by_id(script_id).get("name")
+    with _lock:
+        _batches[batch_id] = {"session_id": session_id, "script": name, "items": ready}
+    return {"batch_id": batch_id, "script": name,
+            "devices": [{"id": d["id"], "name": d["name"]} for d in ready]}
+
+
+def decide(batch_id, session_id, approve):
+    with _lock:
+        batch = _batches.get(batch_id)
+        if not batch or batch["session_id"] != session_id:
+            raise ValueError("Approval request not found or already used.")
+        if approve and "management" not in core.SCOPE.lower().split():
+            raise ValueError("NINJA_SCOPE needs 'management'. The request is still pending.")
+        _batches.pop(batch_id)
+    results = []
+    for item in batch["items"]:
+        if approve:
+            out = core.execute_pending_action(item["action_id"], session_id)
+            results.append({"name": item["name"], "id": item["id"], "ok": bool(out.get("ok")),
+                            "error": str(out.get("error") or "")[:160]})
+        else:
+            core.reject_pending_action(item["action_id"], session_id)
+    return {"results": results}
+
+
+def result(device_id, script_name, since):
+    out = json.loads(core.t_verify_library_script_execution(
+        {"device_id": device_id, "script_name": script_name}))
+    latest = out.get("latest_activity") or {}
+    # Never report an older run as the result of this one.
+    if float(latest.get("activityTime") or 0) < since - 60:
+        return {"result": "WAITING", "output": ""}
+    return {"result": latest.get("activityResult") or latest.get("statusCode") or "UNKNOWN",
+            "output": str(latest.get("message") or "")[:1000]}

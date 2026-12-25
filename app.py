@@ -1749,6 +1749,38 @@ async def reject_native_action(action_id: str, req: ActionApprovalRequest):
     raise HTTPException(status_code=400, detail=f"Unsupported backend for approvals: {backend}.")
 
 
+class ScriptRunRequest(BaseModel):
+    session_id: str = ""
+    script_id: int = 0
+    devices: list[str] = []
+    parameters: dict[str, str] = {}
+    run_as: str = ""
+    device_id: int = 0
+    script_name: str = ""
+    since: float = 0
+
+
+@app.post("/api/script-run/{step}")
+async def script_run(step: str, req: ScriptRunRequest, batch_id: str = ""):
+    if os.getenv("AGENT_BACKEND", "mcp").lower() != "native":
+        raise HTTPException(status_code=400, detail="The script run panel needs AGENT_BACKEND=native.")
+    import script_batch as sb
+    calls = {
+        "scripts": lambda: (ninja_native._ensure(), {"scripts": sb.scripts()})[1],
+        "options": lambda: sb.options(req.script_id, req.devices),
+        "prepare": lambda: sb.prepare(req.session_id, req.script_id, req.devices, req.parameters, req.run_as),
+        "approve": lambda: sb.decide(batch_id, req.session_id, True),
+        "reject": lambda: sb.decide(batch_id, req.session_id, False),
+        "result": lambda: sb.result(req.device_id, req.script_name, req.since),
+    }
+    if step not in calls:
+        raise HTTPException(status_code=404, detail="Unknown step.")
+    try:
+        return await asyncio.to_thread(calls[step])
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:600])
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatRequest):
     """Stream truthful execution status and the final answer as Server-Sent Events."""

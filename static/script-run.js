@@ -1,0 +1,133 @@
+/* "run script" panel: pick a script, run-as and devices, then one approval. No model involved. */
+(() => {
+  "use strict";
+  const el = (tag, text, css) => {
+    const n = document.createElement(tag);
+    if (text !== undefined) n.textContent = String(text);
+    if (css) n.style.cssText = css;
+    return n;
+  };
+  async function api(step, body, query = "") {
+    const r = await fetch("/api/script-run/" + step + query, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+    return data;
+  }
+  const FIELD = "display:block;width:100%;padding:6px 8px;margin:3px 0 10px;box-sizing:border-box";
+
+  function mount(parent, sessionId) {
+    const card = el("section", undefined, "max-width:560px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13px");
+    const field = (label, control) => {
+      const l = el("label", label, "display:block"); control.style.cssText = FIELD; l.append(control); return l;
+    };
+    const script = el("select"), params = el("div"), runAs = el("select"), targets = el("textarea");
+    const review = el("button", "Review and execute", "padding:6px 14px"), note = el("div", "Loading scripts…", "margin-top:8px");
+    const approval = el("div");
+    note.setAttribute("aria-live", "polite"); review.type = "button"; review.disabled = true;
+    targets.rows = 3; targets.placeholder = "System names or device IDs, separated by commas or new lines";
+    runAs.append(new Option("Default", ""));
+    card.append(el("b", "Run script", "display:block;margin-bottom:8px"), field("Script", script), params,
+      field("Run as", runAs), field("Devices", targets), review, note, approval);
+    parent.append(card);
+    let list = [];
+    const refs = () => targets.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
+    const inputs = () => [...params.querySelectorAll("[data-name]")];
+    const values = () => Object.fromEntries(inputs().filter(i => i.value).map(i => [i.dataset.name, i.value]));
+
+    script.onchange = () => {
+      const s = list.find(x => String(x.id) === script.value);
+      params.replaceChildren(...(s ? s.variables : []).map(v => {
+        const choices = Array.isArray(v.valueList) ? v.valueList : [];
+        const input = el(choices.length ? "select" : "input");
+        if (choices.length) input.append(new Option("", ""), ...choices.map(c => new Option(c.name ?? c.value ?? c, c.value ?? c.name ?? c)));
+        else if (/password|secret/i.test(v.type || "")) input.type = "password";
+        input.dataset.name = v.id || v.name;
+        input.value = v.defaultValue ?? "";
+        return field((v.name || v.id) + (v.required ? " *" : ""), input);
+      }));
+      review.disabled = !s;
+      loadRunAs();
+    };
+    async function loadRunAs() {
+      runAs.replaceChildren(new Option("Default", ""));
+      if (!script.value || !refs().length) return;
+      note.textContent = "Checking devices…";
+      try {
+        const o = await api("options", { script_id: +script.value, devices: refs() });
+        runAs.append(...o.run_as.map(r => new Option(r.name, r.id)));
+        note.textContent = o.devices.map(d => d.name + " (ID " + d.id + ")").join(", ");
+      } catch (e) { note.textContent = e.message; }
+    }
+    targets.onchange = loadRunAs;
+
+    review.onclick = async () => {
+      review.disabled = true; note.textContent = "Validating…";
+      try {
+        const batch = await api("prepare", { session_id: sessionId, script_id: +script.value,
+          devices: refs(), parameters: values(), run_as: runAs.value });
+        note.textContent = "";
+        card.querySelectorAll("input,select,textarea").forEach(n => { n.disabled = true; });
+        review.hidden = true;
+        showApproval(batch);
+      } catch (e) { note.textContent = e.message; review.disabled = false; }
+    };
+
+    function showApproval(batch) {
+      const box = el("div", undefined, "border:1px solid var(--approval-line);background:var(--approval-bg);border-radius:8px;padding:10px 12px");
+      const count = batch.devices.length + (batch.devices.length === 1 ? " device" : " devices");
+      const shown = inputs().filter(i => i.value).map(i => i.dataset.name + "=" + (i.type === "password" ? "••••" : i.value));
+      const status = el("div", "Not executed.", "margin-top:8px"), actions = el("div", undefined, "display:flex;gap:8px;margin-top:8px");
+      const approve = el("button", "Approve for " + count, "padding:6px 14px"), reject = el("button", "Reject", "padding:6px 14px");
+      approve.className = "primary"; reject.className = "reject"; actions.append(approve, reject);
+      box.append(el("b", "Approval required: " + batch.script + " on " + count),
+        el("div", "Run as: " + runAs.selectedOptions[0].text + " · Parameters: " + (shown.join(", ") || "none")),
+        el("div", batch.devices.map(d => d.name + " (ID " + d.id + ")").join(", ")), actions, status);
+      approval.append(box);
+      async function decide(step) {
+        approve.disabled = reject.disabled = true; status.textContent = "Working…";
+        try {
+          const started = Date.now() / 1000;
+          const out = await api(step, { session_id: sessionId }, "?batch_id=" + encodeURIComponent(batch.batch_id));
+          actions.remove();
+          if (step === "reject") { status.textContent = "Rejected. Nothing was run."; return; }
+          showResults(box, status, batch.script, out.results, started);
+        } catch (e) {
+          status.textContent = e.message; approve.disabled = reject.disabled = false;
+        }
+      }
+      approve.onclick = () => decide("approve");
+      reject.onclick = () => decide("reject");
+    }
+
+    function showResults(box, status, name, results, started) {
+      status.textContent = results.filter(r => r.ok).length + " of " + results.length + " submitted to NinjaOne.";
+      const rows = results.map(r => {
+        const state = el("b", r.ok ? "Submitted" : "Failed"), out = el("div", r.error, "white-space:pre-wrap");
+        const line = el("div", undefined, "border-top:1px solid var(--line);padding:5px 0");
+        line.append(el("span", r.name + " · "), state, out); box.append(line);
+        return { r, state, out };
+      });
+      const check = el("button", "Check results", "padding:5px 12px;margin-top:6px");
+      check.onclick = async () => {
+        check.disabled = true;
+        for (const row of rows.filter(x => x.r.ok)) {
+          try {
+            const res = await api("result", { device_id: row.r.id, script_name: name, since: started });
+            row.state.textContent = res.result; row.out.textContent = res.output;
+          } catch (e) { row.out.textContent = e.message; }
+        }
+        check.disabled = false;
+      };
+      if (results.some(r => r.ok)) box.append(check);
+    }
+
+    api("scripts", {}).then(d => {
+      list = d.scripts;
+      script.append(new Option("Select a script (" + list.length + ")", ""), ...list.map(s => new Option(s.name + " · " + s.language, s.id)));
+      note.textContent = "";
+    }).catch(e => { note.textContent = e.message; });
+    script.onchange = script.onchange.bind(script);
+  }
+  window.NinjaScriptRun = { mount };
+})();
