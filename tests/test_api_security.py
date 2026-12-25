@@ -48,7 +48,7 @@ def test_foreign_host_header_rejected(client):
     assert r.status_code == 400
 
 
-@pytest.mark.parametrize("path", ["/", "/static/agent-execution-studio.html"])
+@pytest.mark.parametrize("path", ["/", "/static/index.html", "/static/agent-execution-studio.html"])
 def test_html_carries_token_and_frame_protection(client, path):
     r = client.get(path)
     assert r.status_code == 200

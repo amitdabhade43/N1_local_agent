@@ -34,18 +34,43 @@
     signIn.type = "button";
     const signOut = el("button", "Sign out", "padding:3px 10px;margin-bottom:8px");
     signOut.type = "button"; card.firstChild.after(who, signIn, signOut);
-    const auth = async step => (await fetch("/api/ninja-auth/" + step, { method: "POST" })).json();
+    const auth = async step => {
+      const response = await fetch("/api/ninja-auth/" + step, { method: "POST" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || ("Local Agent authentication request failed (" + response.status + ")."));
+      return data;
+    };
     const refresh = async () => {
-      const ok = (await auth("status")).signed_in;
-      who.textContent = ok ? "Signed in to NinjaOne." : "Not signed in. Sign in before approving a run.";
-      signIn.hidden = ok; signOut.style.display = ok ? "" : "none";
-      return ok;
+      try {
+        const ok = (await auth("status")).signed_in;
+        who.textContent = ok ? "Signed in to NinjaOne." : "Not signed in. Sign in before approving a run.";
+        signIn.hidden = ok; signOut.style.display = ok ? "" : "none";
+        return ok;
+      } catch (e) {
+        who.textContent = "Local Agent sign-in unavailable: " + e.message;
+        signIn.hidden = false; signOut.style.display = "none";
+        return false;
+      }
     };
     signIn.onclick = async () => {
-      window.open((await auth("login")).url, "_blank", "noopener");
-      const timer = setInterval(async () => {
-        if (!card.isConnected || await refresh()) { clearInterval(timer); if (card.isConnected) loadRunAs(); }
-      }, 2000);
+      // Open the tab synchronously from the click so popup blockers do not discard OAuth state.
+      const authTab = window.open("about:blank", "_blank");
+      if (!authTab) {
+        who.textContent = "The sign-in tab was blocked. Allow popups for this Local Agent page and try again.";
+        return;
+      }
+      authTab.opener = null;
+      try {
+        const result = await auth("login");
+        if (!result.url) throw new Error("The Local Agent did not return an OAuth sign-in URL.");
+        authTab.location.replace(result.url);
+        const timer = setInterval(async () => {
+          if (!card.isConnected || await refresh()) { clearInterval(timer); if (card.isConnected) loadRunAs(); }
+        }, 2000);
+      } catch (e) {
+        authTab.close();
+        who.textContent = "Sign-in could not start: " + e.message;
+      }
     };
     signOut.onclick = async () => { await auth("logout"); await refresh(); loadRunAs(); };
     refresh();

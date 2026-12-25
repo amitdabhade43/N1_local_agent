@@ -125,10 +125,10 @@ def html_response(path: Path, token: str) -> HTMLResponse:
 
 
 def install(app: FastAPI, host: str | None, token: str | None = None) -> str:
-    """Install host allowlist + token auth and the two token-bearing HTML routes.
+    """Install host allowlist + token auth and all token-bearing HTML entry points.
 
     Must be called right after ``app = FastAPI(...)`` and BEFORE the /static mount so
-    the explicit studio route wins over the static file handler.
+    the explicit index and studio routes win over the static file handler.
     """
     assert_safe_bind(host)
     token = token or resolve_token()
@@ -137,6 +137,10 @@ def install(app: FastAPI, host: str | None, token: str | None = None) -> str:
 
     @app.get("/", include_in_schema=False)
     async def index():
+        return html_response(BASE_DIR / "static" / "index.html", token)
+
+    @app.get("/static/index.html", include_in_schema=False)
+    async def static_index():
         return html_response(BASE_DIR / "static" / "index.html", token)
 
     @app.get("/static/agent-execution-studio.html", include_in_schema=False)
