@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import ninja_agent as core
+import script_batch
 from ninja_openapi import build_operations
 
 
@@ -132,6 +133,35 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             core, "_device_script_options", return_value=self.options
         ):
             return json.loads(core.t_run_library_script(args))
+
+    def test_device_scripting_options_fetches_unfiltered_credentials(self):
+        with patch.object(core, "http_get", return_value={
+            "credentials": {"roles": ["SYSTEM", "CURRENT_USER"], "credentials": []},
+            "scripts": [],
+        }) as request:
+            result = core._device_script_options(9001, "PowerShell")
+        self.assertEqual(result["credentials"]["roles"], ["SYSTEM", "CURRENT_USER"])
+        request.assert_called_once_with("/v2/device/9001/scripting/options", {})
+
+    def test_batch_run_as_options_preserve_union_and_report_device_support(self):
+        device_rows = [
+            {"id": 9001, "name": "WIN-01", "os": "WINDOWS"},
+            {"id": 9002, "name": "WIN-02", "os": "WINDOWS"},
+        ]
+        responses = {
+            9001: {"scripts": [{"type": "SCRIPT", "id": 71}],
+                   "credentials": {"roles": ["SYSTEM", "CURRENT_USER"], "credentials": []}},
+            9002: {"scripts": [{"type": "SCRIPT", "id": 71}],
+                   "credentials": {"roles": ["SYSTEM"], "credentials": []}},
+        }
+        with patch.object(script_batch, "devices", return_value=device_rows), patch.object(
+            core, "_script_by_id", return_value=self.script
+        ), patch.object(core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]):
+            result = script_batch.options(71, ["WIN-01", "WIN-02"])
+        by_id = {item["id"]: item for item in result["run_as"]}
+        self.assertEqual(set(by_id), {"SYSTEM", "CURRENT_USER"})
+        self.assertEqual(by_id["SYSTEM"]["available_on"], ["WIN-01", "WIN-02"])
+        self.assertEqual(by_id["CURRENT_USER"]["available_on"], ["WIN-01"])
 
     def test_library_discovery_returns_metadata_without_script_source(self):
         row = dict(self.script, scriptSource="Write-Host should never be exposed")

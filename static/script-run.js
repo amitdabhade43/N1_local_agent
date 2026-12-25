@@ -58,10 +58,17 @@
       try {
         const o = await api("options", { script_id: +script.value, devices: refs() });
         if (call !== latest) return;
-        runAs.append(...o.run_as.map(r => new Option(r.name, r.id)));
-        if ([...runAs.options].some(x => x.value === keep)) runAs.value = keep;
-        runNote.textContent = o.run_as.length ? o.run_as.length + " run-as option(s) from NinjaOne"
-          : "NinjaOne returned no run-as options common to these devices.";
+        runAs.append(...o.run_as.map(r => {
+          const common = r.available_on.length === o.devices.length;
+          const label = r.name + (common ? "" : " — not available on every selected device");
+          const option = new Option(label, r.id);
+          option.disabled = !common;
+          return option;
+        }));
+        if ([...runAs.options].some(x => x.value === keep && !x.disabled)) runAs.value = keep;
+        runNote.textContent = o.run_as.length
+          ? o.run_as.length + " run-as option(s) returned by NinjaOne; options unavailable on every selected device are disabled."
+          : "NinjaOne returned no credential roles or credential identifiers for these devices.";
         note.textContent = o.devices.map(d => d.name + " (ID " + d.id + (d.os ? ", " + d.os : "") + ")").join(", ")
           + (o.incompatible.length ? " · Script not compatible with: " + o.incompatible.join(", ") : "");
       } catch (e) { if (call === latest) runNote.textContent = e.message; }
