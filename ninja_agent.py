@@ -852,6 +852,8 @@ def t_run_library_script(a):
         if device_id <= 0 or script_id <= 0:
             return err("device_id and script_id must be positive NinjaOne IDs.")
         script = _script_by_id(script_id)
+        if not script.get("active"):
+            return err("The selected library script is inactive. Only active library scripts can be prepared for execution.")
         options = _device_script_options(device_id, script.get("language"))
         compatible = [
             item for item in (options.get("scripts") or [])
