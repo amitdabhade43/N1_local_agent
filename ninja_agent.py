@@ -974,6 +974,14 @@ def t_verify_library_script_execution(a):
             "script_name": script_name,
             "verification": verification,
             "verified": verified,
+            # Flat row so the result card can show the outcome and output.
+            "records": [{
+                "deviceId": device_id,
+                "result": latest.get("activityResult") or latest.get("statusCode") or "UNKNOWN",
+                "output": latest.get("message") or "",
+                "script": script_name,
+                "reportedAt": latest.get("activityTime"),
+            }],
             "latest_activity": {key: latest.get(key) for key in fields if key in latest},
             "matching_activity_count": len(matches),
             "exact_script_name_match": bool(latest.get("_script_name_exact_match")),
@@ -1706,7 +1714,7 @@ for _tool_name, _handler in DISPATCH.items():
         read_only=_tool_name not in {"call_api", "run_library_script"},
         concurrent_safe=_tool_name in {"search_api", "search_fields", "inspect_schema", "inspect_api", "resolve_entity", "list_automation_scripts", "get_device_scripting_options", "verify_library_script_execution"},
         category="ninjaone",
-        result_kind=("records" if _tool_name in {"call_api", "resolve_entity", "list_automation_scripts"} else "schema"),
+        result_kind=("records" if _tool_name in {"call_api", "resolve_entity", "list_automation_scripts", "get_device_scripting_options", "verify_library_script_execution"} else "schema"),
     ))
 
 NINJA_AGENTS = AgentRegistry(default_agent="general")
