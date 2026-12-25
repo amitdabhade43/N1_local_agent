@@ -1785,8 +1785,9 @@ async def oauth_callback(code: str = "", state: str = ""):
         await asyncio.to_thread(user_auth.complete, code, state)
         ninja_native.core._cache.clear()
         message = "Signed in to NinjaOne. You can close this tab."
-    except Exception:
-        message = "Sign-in failed. Close this tab and try again."
+    except Exception as exc:
+        from html import escape
+        message = "Sign-in failed: " + escape(f"{type(exc).__name__}: {exc}"[:300])
     return HTMLResponse("<p>" + message + "</p>")
 
 

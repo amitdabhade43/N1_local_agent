@@ -69,7 +69,7 @@ def _request_token(form, sid):
     response = requests.post(c["token"], timeout=30,
                              data={**form, "client_id": c["id"], "client_secret": c["secret"]})
     if response.status_code != 200:
-        raise ValueError(f"NinjaOne sign-in failed (HTTP {response.status_code}).")
+        raise ValueError(f"NinjaOne sign-in failed (HTTP {response.status_code}): {response.text[:200]}")
     data = response.json()
     tok = _users.setdefault(sid, {})
     tok.update(access=data["access_token"], exp=time.time() + int(data.get("expires_in", 3600)),
