@@ -37,19 +37,27 @@ def devices(refs):
 
 
 def options(script_id, refs):
-    script, found, roles = core._script_by_id(script_id), devices(refs), None
-    blocked = []
+    script, found = core._script_by_id(script_id), devices(refs)
+    blocked, role_map = [], {}
     for device in found:
-        data = core._device_script_options(device["id"], script.get("language"))
-        if not any(x.get("type") == "SCRIPT" and str(x.get("id")) == str(script_id)
+        # Fetch the complete per-device response. Roles are not inferred from the
+        # script language; each returned identifier remains the execution value.
+        data = core._device_script_options(device["id"])
+        if not any(isinstance(x, dict) and x.get("type") == "SCRIPT"
+                   and str(x.get("id")) == str(script_id)
                    for x in data.get("scripts") or []):
             blocked.append(device["name"])
         creds = data.get("credentials") or {}
-        have = {str(r): str(r) for r in creds.get("roles") or []}
+        have = {str(r): str(r) for r in creds.get("roles") or [] if r not in (None, "")}
         have.update({str(c["id"]): str(c.get("name") or c["id"])
-                     for c in creds.get("credentials") or [] if c.get("id") is not None})
-        roles = have if roles is None else {k: v for k, v in roles.items() if k in have}
-    return {"devices": found, "incompatible": blocked, "run_as": [{"id": k, "name": v} for k, v in (roles or {}).items()]}
+                     for c in creds.get("credentials") or []
+                     if isinstance(c, dict) and c.get("id") is not None})
+        for key, label in have.items():
+            entry = role_map.setdefault(key, {"id": key, "name": label, "available_on": []})
+            if device["name"] not in entry["available_on"]:
+                entry["available_on"].append(device["name"])
+    return {"devices": found, "incompatible": blocked,
+            "run_as": list(role_map.values())}
 
 
 def prepare(session_id, script_id, refs, parameters, run_as):
