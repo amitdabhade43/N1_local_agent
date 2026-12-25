@@ -122,9 +122,6 @@ def login_url():
     return c["authorize"] + "?" + urlencode({
         "response_type": "code", "client_id": c["id"], "redirect_uri": c["redirect"],
         "scope": c["scope"], "state": state})
-    return c["authorize"] + "?" + urlencode({
-        "response_type": "code", "client_id": c["id"], "redirect_uri": c["redirect"],
-        "scope": c["scope"], "state": state})
 
 
 def _request_token(form, sid):

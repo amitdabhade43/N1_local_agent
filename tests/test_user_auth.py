@@ -90,8 +90,11 @@ def test_oauth_state_rejects_different_browser_session(monkeypatch):
     try:
         login = user_auth.login_url()
         state = parse_qs(urlsplit(login).query)["state"][0]
-        user_auth.browser.set("browser-B")
-        with pytest.raises(ValueError, match="different browser hostname/session"):
-            user_auth.complete("authorization-code", state)
+        other_token = user_auth.browser.set("browser-B")
+        try:
+            with pytest.raises(ValueError, match="different browser hostname/session"):
+                user_auth.complete("authorization-code", state)
+        finally:
+            user_auth.browser.reset(other_token)
     finally:
         user_auth.browser.reset(token)
