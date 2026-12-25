@@ -21,17 +21,17 @@
     const field = (label, control) => {
       const l = el("label", label, "display:block"); control.style.cssText = FIELD; l.append(control); return l;
     };
-    const script = el("select"), params = el("div"), runAs = el("select"), targets = el("textarea");
+    const os = el("select"), runNote = el("div", "Enter devices to load run-as options.", "margin:-6px 0 10px;color:var(--muted)"), script = el("select"), params = el("div"), runAs = el("select"), targets = el("textarea");
     const review = el("button", "Review and execute", "padding:6px 14px"), note = el("div", "Loading scripts…", "margin-top:8px");
     const approval = el("div");
     note.setAttribute("aria-live", "polite"); review.type = "button"; review.disabled = true;
     targets.rows = 3; targets.placeholder = "System names or device IDs, separated by commas or new lines";
     runAs.append(new Option("Default", ""));
-    card.append(el("b", "Run script", "display:block;margin-bottom:8px"), field("Script", script), params,
-      field("Run as", runAs), field("Devices", targets), review, note, approval);
+    card.append(el("b", "Run script", "display:block;margin-bottom:8px"), field("Operating system", os), field("Script", script), params,
+      field("Run as", runAs), runNote, field("Devices (example: PC-01, 32, PC-03, or one per line)", targets), review, note, approval);
     parent.append(card);
     let list = [];
-    const refs = () => targets.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
+    const refs = () => targets.value.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
     const inputs = () => [...params.querySelectorAll("[data-name]")];
     const values = () => Object.fromEntries(inputs().filter(i => i.value).map(i => [i.dataset.name, i.value]));
 
@@ -49,17 +49,34 @@
       review.disabled = !s;
       loadRunAs();
     };
+    let latest = 0, timer;
     async function loadRunAs() {
+      const call = ++latest, keep = runAs.value;
       runAs.replaceChildren(new Option("Default", ""));
-      if (!script.value || !refs().length) return;
-      note.textContent = "Checking devices…";
+      if (!script.value || !refs().length) { runNote.textContent = "Enter devices to load run-as options."; return; }
+      runNote.textContent = "Loading run-as options…";
       try {
         const o = await api("options", { script_id: +script.value, devices: refs() });
+        if (call !== latest) return;
         runAs.append(...o.run_as.map(r => new Option(r.name, r.id)));
-        note.textContent = o.devices.map(d => d.name + " (ID " + d.id + ")").join(", ");
-      } catch (e) { note.textContent = e.message; }
+        if ([...runAs.options].some(x => x.value === keep)) runAs.value = keep;
+        runNote.textContent = o.run_as.length ? o.run_as.length + " run-as option(s) from NinjaOne"
+          : "NinjaOne returned no run-as options common to these devices.";
+        note.textContent = o.devices.map(d => d.name + " (ID " + d.id + (d.os ? ", " + d.os : "") + ")").join(", ")
+          + (o.incompatible.length ? " · Script not compatible with: " + o.incompatible.join(", ") : "");
+      } catch (e) { if (call === latest) runNote.textContent = e.message; }
     }
-    targets.onchange = loadRunAs;
+    targets.oninput = () => { clearTimeout(timer); timer = setTimeout(loadRunAs, 800); };
+
+
+    const fillScripts = () => {
+      const shown = list.filter(s => !os.value || s.os.includes(os.value));
+      script.replaceChildren(new Option("Select a script (" + shown.length + ")", ""),
+        ...shown.map(s => new Option(s.name + " · " + s.language + (s.os.length ? " · " + s.os.join("/") : ""), s.id)));
+      script.onchange();
+    };
+    os.onchange = fillScripts;
+
 
     review.onclick = async () => {
       review.disabled = true; note.textContent = "Validating…";
@@ -124,10 +141,10 @@
 
     api("scripts", {}).then(d => {
       list = d.scripts;
-      script.append(new Option("Select a script (" + list.length + ")", ""), ...list.map(s => new Option(s.name + " · " + s.language, s.id)));
+      os.append(new Option("All", ""), ...[...new Set(list.flatMap(s => s.os))].sort().map(x => new Option(x, x)));
+      fillScripts();
       note.textContent = "";
     }).catch(e => { note.textContent = e.message; });
-    script.onchange = script.onchange.bind(script);
   }
   window.NinjaScriptRun = { mount };
 })();

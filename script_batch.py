@@ -7,7 +7,7 @@ _batches, _lock = {}, threading.Lock()
 
 
 def scripts():
-    return [{"id": s.get("id"), "name": s.get("name"), "language": s.get("language"),
+    return [{"id": s.get("id"), "name": s.get("name"), "language": s.get("language"), "os": list(s.get("operatingSystems") or []),
              "variables": [v for v in (s.get("scriptVariables") or []) if isinstance(v, dict)]}
             for s in core._automation_script_rows() if s.get("active") is True]
 
@@ -25,7 +25,8 @@ def _resolve(ref):
                 if str(r.get("systemName") or r.get("name", "")).casefold() == ref.casefold()]
     if len(rows) != 1:
         raise ValueError(f"'{ref}' matched {len(rows)} devices. Use an exact system name or device ID.")
-    return {"id": int(rows[0]["id"]), "name": rows[0].get("systemName") or rows[0].get("name") or ref}
+    return {"id": int(rows[0]["id"]), "name": rows[0].get("systemName") or rows[0].get("name") or ref,
+            "os": rows[0].get("nodeClass") or ""}
 
 
 def devices(refs):
@@ -37,14 +38,18 @@ def devices(refs):
 
 def options(script_id, refs):
     script, found, roles = core._script_by_id(script_id), devices(refs), None
+    blocked = []
     for device in found:
         data = core._device_script_options(device["id"], script.get("language"))
+        if not any(x.get("type") == "SCRIPT" and str(x.get("id")) == str(script_id)
+                   for x in data.get("scripts") or []):
+            blocked.append(device["name"])
         creds = data.get("credentials") or {}
         have = {str(r): str(r) for r in creds.get("roles") or []}
         have.update({str(c["id"]): str(c.get("name") or c["id"])
                      for c in creds.get("credentials") or [] if c.get("id") is not None})
         roles = have if roles is None else {k: v for k, v in roles.items() if k in have}
-    return {"devices": found, "run_as": [{"id": k, "name": v} for k, v in (roles or {}).items()]}
+    return {"devices": found, "incompatible": blocked, "run_as": [{"id": k, "name": v} for k, v in (roles or {}).items()]}
 
 
 def prepare(session_id, script_id, refs, parameters, run_as):
