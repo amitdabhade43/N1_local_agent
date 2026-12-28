@@ -44,17 +44,25 @@ def options(script_id, refs):
         # Fetch the complete per-device response. Roles are not inferred from the
         # script language; each returned identifier remains the execution value.
         data = core._device_script_options(device["id"])
-        if not any(isinstance(x, dict) and x.get("type") == "SCRIPT"
-                   and str(x.get("id")) == str(script_id)
-                   for x in data.get("scripts") or []):
+        script_available = any(
+            isinstance(x, dict) and x.get("type") == "SCRIPT"
+            and str(x.get("id")) == str(script_id)
+            for x in data.get("scripts") or []
+        )
+        if not script_available:
             blocked.append(device["name"])
         creds = data.get("credentials") or {}
         have = {str(r): str(r) for r in creds.get("roles") or [] if r not in (None, "")}
         have.update({str(c["id"]): str(c.get("name") or c["id"])
                      for c in creds.get("credentials") or []
                      if isinstance(c, dict) and c.get("id") is not None})
+        if script_available and not any(
+            key.casefold() == core.NINJA_SYSTEM_RUN_AS for key in have
+        ):
+            have[core.NINJA_SYSTEM_RUN_AS] = "System"
         for key, label in have.items():
-            entry = role_map.setdefault(key, {"id": key, "name": label, "available_on": []})
+            display_name = "System" if key.casefold() == core.NINJA_SYSTEM_RUN_AS else label
+            entry = role_map.setdefault(key, {"id": key, "name": display_name, "available_on": []})
             if device["name"] not in entry["available_on"]:
                 entry["available_on"].append(device["name"])
     return {"devices": found, "incompatible": blocked,

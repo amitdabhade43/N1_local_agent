@@ -162,6 +162,27 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertEqual(set(by_id), {"SYSTEM", "CURRENT_USER"})
         self.assertEqual(by_id["SYSTEM"]["available_on"], ["WIN-01", "WIN-02"])
         self.assertEqual(by_id["CURRENT_USER"]["available_on"], ["WIN-01"])
+        self.assertEqual(by_id["SYSTEM"]["name"], "System")
+
+    def test_batch_run_as_options_include_system_when_api_returns_no_credentials(self):
+        device_rows = [
+            {"id": 9001, "name": "WIN-01", "os": "WINDOWS"},
+            {"id": 9002, "name": "WIN-02", "os": "WINDOWS"},
+        ]
+        responses = {
+            device_id: {
+                "scripts": [{"type": "SCRIPT", "id": 71}],
+                "credentials": {"roles": [], "credentials": []},
+            }
+            for device_id in (9001, 9002)
+        }
+        with patch.object(script_batch, "devices", return_value=device_rows), patch.object(
+            core, "_script_by_id", return_value=self.script
+        ), patch.object(core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]):
+            result = script_batch.options(71, ["WIN-01", "WIN-02"])
+        self.assertEqual(result["run_as"], [{
+            "id": "system", "name": "System", "available_on": ["WIN-01", "WIN-02"]
+        }])
 
     def test_library_discovery_returns_metadata_without_script_source(self):
         row = dict(self.script, scriptSource="Write-Host should never be exposed")
@@ -224,6 +245,18 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertIn("Approved inventory check", result["summary"])
         self.assertNotIn("script", result["body"])
         request.assert_not_called()
+
+    def test_system_run_as_is_allowed_without_a_credential_api_entry(self):
+        options = dict(self.options, credentials={"roles": [], "credentials": []})
+        with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
+            core, "_device_script_options", return_value=options
+        ):
+            result = json.loads(core.t_run_library_script({
+                "device_id": 9001, "script_id": 71,
+                "parameters": {"siteName": "North"}, "run_as": "system",
+            }))
+        self.assertTrue(result["approval_required"])
+        self.assertEqual(result["body"]["runAs"], "system")
 
     def test_inactive_library_script_is_rejected(self):
         inactive = dict(self.script, active=False)

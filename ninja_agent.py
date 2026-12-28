@@ -25,6 +25,7 @@ LLM_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:14b")
 NO_THINK = os.getenv("NO_THINK", "0") == "1"  # set 1 for Qwen3 to skip thinking (faster)
 MAX_STEPS, MAX_ROWS, MAX_CHARS, TTL = 6, 25, 6000, 60
+NINJA_SYSTEM_RUN_AS = "system"
 
 OPS, IDX, SPEC_DATA, FIELD_INDEX, FIELD_SEARCH_INDEX = {}, None, {}, [], []
 SCHEMA_SOURCES, SCHEMA_INDEX, SPEC_SOURCE_REPORT = {}, {}, {}
@@ -735,6 +736,7 @@ def _validate_library_script_parameters(script, parameters, options, run_as):
     if run_as:
         credentials = options.get("credentials") or {}
         allowed_run_as = {str(value) for value in (credentials.get("roles") or [])}
+        allowed_run_as.add(NINJA_SYSTEM_RUN_AS)
         allowed_run_as.update(
             str(item.get("id")) for item in (credentials.get("credentials") or [])
             if isinstance(item, dict) and item.get("id") is not None
@@ -1338,6 +1340,7 @@ def execute_pending_action(action_id, session_id):
             if body.get("runAs"):
                 credentials = options.get("credentials") or {}
                 allowed_run_as = {str(value) for value in (credentials.get("roles") or [])}
+                allowed_run_as.add(NINJA_SYSTEM_RUN_AS)
                 allowed_run_as.update(
                     str(item.get("id")) for item in (credentials.get("credentials") or [])
                     if isinstance(item, dict) and item.get("id") is not None
