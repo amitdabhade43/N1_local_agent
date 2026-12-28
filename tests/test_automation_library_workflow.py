@@ -159,10 +159,16 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         ), patch.object(core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]):
             result = script_batch.options(71, ["WIN-01", "WIN-02"])
         by_id = {item["id"]: item for item in result["run_as"]}
-        self.assertEqual(set(by_id), {"SYSTEM", "CURRENT_USER"})
+        self.assertEqual(set(by_id), {
+            "SYSTEM", "CURRENT_USER", "loggedonuser",
+            "SR_LOCAL_ADMINISTRATOR", "SR_DOMAIN_ADMINISTRATOR",
+        })
         self.assertEqual(by_id["SYSTEM"]["available_on"], ["WIN-01", "WIN-02"])
         self.assertEqual(by_id["CURRENT_USER"]["available_on"], ["WIN-01"])
         self.assertEqual(by_id["SYSTEM"]["name"], "System")
+        self.assertEqual(by_id["loggedonuser"]["name"], "Current Logged on User")
+        self.assertEqual(by_id["SR_LOCAL_ADMINISTRATOR"]["name"], "Preferred Windows Local Admin")
+        self.assertEqual(by_id["SR_DOMAIN_ADMINISTRATOR"]["name"], "Preferred Windows Domain Admin")
 
     def test_batch_run_as_options_include_system_when_api_returns_no_credentials(self):
         device_rows = [
@@ -180,9 +186,35 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             core, "_script_by_id", return_value=self.script
         ), patch.object(core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]):
             result = script_batch.options(71, ["WIN-01", "WIN-02"])
-        self.assertEqual(result["run_as"], [{
-            "id": "system", "name": "System", "available_on": ["WIN-01", "WIN-02"]
-        }])
+        self.assertEqual(result["run_as"], [
+            {"id": "system", "name": "System", "available_on": ["WIN-01", "WIN-02"]},
+            {"id": "loggedonuser", "name": "Current Logged on User", "available_on": ["WIN-01", "WIN-02"]},
+            {"id": "SR_LOCAL_ADMINISTRATOR", "name": "Preferred Windows Local Admin", "available_on": ["WIN-01", "WIN-02"]},
+            {"id": "SR_DOMAIN_ADMINISTRATOR", "name": "Preferred Windows Domain Admin", "available_on": ["WIN-01", "WIN-02"]},
+        ])
+
+    def test_platform_specific_system_run_as_values(self):
+        device_rows = [
+            {"id": 9003, "name": "LINUX-01", "os": "LINUX_SERVER"},
+            {"id": 9004, "name": "MAC-01", "os": "MAC"},
+        ]
+        responses = {
+            device_id: {
+                "scripts": [{"type": "SCRIPT", "id": 71}],
+                "credentials": {"roles": [], "credentials": []},
+            }
+            for device_id in (9003, 9004)
+        }
+        with patch.object(script_batch, "devices", return_value=device_rows), patch.object(
+            core, "_script_by_id", return_value=self.script
+        ), patch.object(core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]):
+            result = script_batch.options(71, ["LINUX-01", "MAC-01"])
+        by_id = {item["id"]: item for item in result["run_as"]}
+        self.assertEqual(set(by_id), {"SR_LINUX_SCRIPT", "SR_MAC_SCRIPT"})
+        self.assertEqual(by_id["SR_LINUX_SCRIPT"]["name"], "System")
+        self.assertEqual(by_id["SR_LINUX_SCRIPT"]["available_on"], ["LINUX-01"])
+        self.assertEqual(by_id["SR_MAC_SCRIPT"]["name"], "System")
+        self.assertEqual(by_id["SR_MAC_SCRIPT"]["available_on"], ["MAC-01"])
 
     def test_library_discovery_returns_metadata_without_script_source(self):
         row = dict(self.script, scriptSource="Write-Host should never be exposed")
@@ -257,6 +289,21 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             }))
         self.assertTrue(result["approval_required"])
         self.assertEqual(result["body"]["runAs"], "system")
+
+    def test_all_documented_builtin_run_as_values_are_validated(self):
+        options = dict(self.options, credentials={"roles": [], "credentials": []})
+        for run_as in (
+            "system", "loggedonuser", "SR_LOCAL_ADMINISTRATOR",
+            "SR_DOMAIN_ADMINISTRATOR", "SR_MAC_SCRIPT", "SR_LINUX_SCRIPT",
+        ):
+            with self.subTest(run_as=run_as), patch.object(
+                core, "_script_by_id", return_value=self.script
+            ), patch.object(core, "_device_script_options", return_value=options):
+                result = json.loads(core.t_run_library_script({
+                    "device_id": 9001, "script_id": 71,
+                    "parameters": {"siteName": "North"}, "run_as": run_as,
+                }))
+            self.assertTrue(result["approval_required"], result)
 
     def test_system_run_as_survives_approval_recheck_without_credential_api_entry(self):
         options = dict(self.options, credentials={"roles": [], "credentials": []})

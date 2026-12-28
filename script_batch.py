@@ -4,7 +4,32 @@ import ninja_agent as core
 import user_auth
 
 MAX_DEVICES = 25
+RUN_AS_LABELS = {
+    "system": "System",
+    "loggedonuser": "Current Logged on User",
+    "sr_local_administrator": "Preferred Windows Local Admin",
+    "sr_domain_administrator": "Preferred Windows Domain Admin",
+    "sr_mac_script": "System",
+    "sr_linux_script": "System",
+}
 _batches, _lock = {}, threading.Lock()
+
+
+def _documented_run_as_for_device(device):
+    """Return the documented built-in Run As identifiers appropriate for this OS."""
+    operating_system = str(device.get("os") or "").upper()
+    if "WINDOWS" in operating_system:
+        return [
+            ("system", "System"),
+            ("loggedonuser", "Current Logged on User"),
+            ("SR_LOCAL_ADMINISTRATOR", "Preferred Windows Local Admin"),
+            ("SR_DOMAIN_ADMINISTRATOR", "Preferred Windows Domain Admin"),
+        ]
+    if "LINUX" in operating_system:
+        return [("SR_LINUX_SCRIPT", "System")]
+    if any(value in operating_system for value in ("MAC", "DARWIN", "APPLE")):
+        return [("SR_MAC_SCRIPT", "System")]
+    return [("system", "System")]
 
 
 def scripts():
@@ -56,12 +81,15 @@ def options(script_id, refs):
         have.update({str(c["id"]): str(c.get("name") or c["id"])
                      for c in creds.get("credentials") or []
                      if isinstance(c, dict) and c.get("id") is not None})
-        if script_available and not any(
-            key.casefold() == core.NINJA_SYSTEM_RUN_AS for key in have
-        ):
-            have[core.NINJA_SYSTEM_RUN_AS] = "System"
+        if script_available:
+            for identifier, label in _documented_run_as_for_device(device):
+                existing = next(
+                    (key for key in have if key.casefold() == identifier.casefold()),
+                    None,
+                )
+                have[existing or identifier] = label
         for key, label in have.items():
-            display_name = "System" if key.casefold() == core.NINJA_SYSTEM_RUN_AS else label
+            display_name = RUN_AS_LABELS.get(key.casefold(), label)
             entry = role_map.setdefault(key, {"id": key, "name": display_name, "available_on": []})
             if device["name"] not in entry["available_on"]:
                 entry["available_on"].append(device["name"])
