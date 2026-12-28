@@ -87,7 +87,9 @@ def options(script_id, refs):
                     (key for key in have if key.casefold() == identifier.casefold()),
                     None,
                 )
-                have[existing or identifier] = label
+                if existing is not None and existing != identifier:
+                    have.pop(existing)
+                have[identifier] = label
         for key, label in have.items():
             display_name = RUN_AS_LABELS.get(key.casefold(), label)
             entry = role_map.setdefault(key, {"id": key, "name": display_name, "available_on": []})

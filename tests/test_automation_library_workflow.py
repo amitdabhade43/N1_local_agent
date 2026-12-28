@@ -160,12 +160,12 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             result = script_batch.options(71, ["WIN-01", "WIN-02"])
         by_id = {item["id"]: item for item in result["run_as"]}
         self.assertEqual(set(by_id), {
-            "SYSTEM", "CURRENT_USER", "loggedonuser",
+            "system", "CURRENT_USER", "loggedonuser",
             "SR_LOCAL_ADMINISTRATOR", "SR_DOMAIN_ADMINISTRATOR",
         })
-        self.assertEqual(by_id["SYSTEM"]["available_on"], ["WIN-01", "WIN-02"])
+        self.assertEqual(by_id["system"]["available_on"], ["WIN-01", "WIN-02"])
         self.assertEqual(by_id["CURRENT_USER"]["available_on"], ["WIN-01"])
-        self.assertEqual(by_id["SYSTEM"]["name"], "System")
+        self.assertEqual(by_id["system"]["name"], "System")
         self.assertEqual(by_id["loggedonuser"]["name"], "Current Logged on User")
         self.assertEqual(by_id["SR_LOCAL_ADMINISTRATOR"]["name"], "Preferred Windows Local Admin")
         self.assertEqual(by_id["SR_DOMAIN_ADMINISTRATOR"]["name"], "Preferred Windows Domain Admin")
