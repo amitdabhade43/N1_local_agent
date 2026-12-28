@@ -258,6 +258,20 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
         self.assertTrue(result["approval_required"])
         self.assertEqual(result["body"]["runAs"], "system")
 
+    def test_system_run_as_survives_approval_recheck_without_credential_api_entry(self):
+        options = dict(self.options, credentials={"roles": [], "credentials": []})
+        with patch.object(core, "_script_by_id", return_value=self.script), patch.object(
+            core, "_device_script_options", return_value=options
+        ), patch.object(core, "http_request", return_value={"status": "accepted"}) as request:
+            prepared = json.loads(core.t_run_library_script({
+                "device_id": 9001, "script_id": 71,
+                "parameters": {"siteName": "North"}, "run_as": "system",
+            }))
+            self.assertTrue(prepared["approval_required"])
+            result = core.execute_pending_action(prepared["action_id"], "automation-session")
+        self.assertTrue(result["ok"])
+        self.assertEqual(request.call_args.args[3]["runAs"], "system")
+
     def test_inactive_library_script_is_rejected(self):
         inactive = dict(self.script, active=False)
         with patch.object(core, "_script_by_id", return_value=inactive), patch.object(
