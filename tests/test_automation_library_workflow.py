@@ -202,9 +202,12 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
                    "credentials": {"roles": ["SYSTEM"], "credentials": []}},
         }
         with patch.object(script_batch, "devices", return_value=device_rows), patch.object(
-            core, "_script_by_id", return_value=self.script
-        ), patch.object(core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]):
+            core, "_script_by_id", side_effect=AssertionError("options must not reload the script catalog")
+        ) as script_lookup, patch.object(
+            core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]
+        ):
             result = script_batch.options(71, ["WIN-01", "WIN-02"])
+        script_lookup.assert_not_called()
         by_id = {item["id"]: item for item in result["run_as"]}
         self.assertEqual(set(by_id), {
             "system", "CURRENT_USER", "loggedonuser",
@@ -230,14 +233,21 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             for device_id in (9001, 9002)
         }
         with patch.object(script_batch, "devices", return_value=device_rows), patch.object(
-            core, "_script_by_id", return_value=self.script
-        ), patch.object(core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]):
+            core, "_script_by_id", side_effect=AssertionError("options must not reload the script catalog")
+        ) as script_lookup, patch.object(
+            core, "_device_script_options", side_effect=lambda device_id, language=None: responses[device_id]
+        ):
             result = script_batch.options(71, ["WIN-01", "WIN-02"])
+        script_lookup.assert_not_called()
         self.assertEqual(result["run_as"], [
-            {"id": "system", "name": "System", "available_on": ["WIN-01", "WIN-02"]},
-            {"id": "loggedonuser", "name": "Current Logged on User", "available_on": ["WIN-01", "WIN-02"]},
-            {"id": "SR_LOCAL_ADMINISTRATOR", "name": "Preferred Windows Local Admin", "available_on": ["WIN-01", "WIN-02"]},
-            {"id": "SR_DOMAIN_ADMINISTRATOR", "name": "Preferred Windows Domain Admin", "available_on": ["WIN-01", "WIN-02"]},
+            {"id": "system", "name": "System", "available_on": ["WIN-01", "WIN-02"],
+             "reported_by_ninjaone": False, "documented_builtin": True},
+            {"id": "loggedonuser", "name": "Current Logged on User", "available_on": ["WIN-01", "WIN-02"],
+             "reported_by_ninjaone": False, "documented_builtin": True},
+            {"id": "SR_LOCAL_ADMINISTRATOR", "name": "Preferred Windows Local Admin", "available_on": ["WIN-01", "WIN-02"],
+             "reported_by_ninjaone": False, "documented_builtin": True},
+            {"id": "SR_DOMAIN_ADMINISTRATOR", "name": "Preferred Windows Domain Admin", "available_on": ["WIN-01", "WIN-02"],
+             "reported_by_ninjaone": False, "documented_builtin": True},
         ])
 
     def test_platform_specific_system_run_as_values(self):
