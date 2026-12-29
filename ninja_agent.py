@@ -349,15 +349,18 @@ def http_request(method, path, query=None, body=None, media_type="application/js
         raise ValueError("State-changing API requests must pass through explicit user approval.")
 
     query = query or {}
+    script_panel_call = bool(user_auth.user_api_context.get())
+    user_call = script_panel_call or bool(user_auth.USER_PATHS.match(path))
     key = (method, path, json.dumps(query, sort_keys=True), json.dumps(body, sort_keys=True, default=str),
            json.dumps(extra_headers or {}, sort_keys=True),
-           user_auth.browser.get() if user_auth.USER_PATHS.match(path) else "")
+           user_auth.browser.get() if user_call else "")
     hit = _cache.get(key) if method == "GET" else None
     if hit and time.time() - hit[0] < TTL:
         return hit[1]
 
-    user_call = bool(user_auth.USER_PATHS.match(path))
     bearer = user_auth.access_token() if user_call else None
+    if script_panel_call and not bearer:
+        raise ValueError("Sign in to NinjaOne first: the Run Script panel uses your technician session.")
     if user_call and method == "POST" and not bearer:
         raise ValueError("Sign in to NinjaOne first: running scripts needs a technician sign-in.")
     headers = {"Authorization": "Bearer " + (bearer or token()), "Accept": "application/json"}

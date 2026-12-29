@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 import ninja_agent as core
 import script_batch
+import user_auth
+import ninja_native
 from ninja_openapi import build_operations
 
 
@@ -133,6 +135,51 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
             core, "_device_script_options", return_value=self.options
         ):
             return json.loads(core.t_run_library_script(args))
+
+    def test_script_panel_reads_use_technician_token_without_machine_fallback(self):
+        class Response:
+            status_code = 200
+            content = b"{}"
+            text = ""
+
+            @staticmethod
+            def json():
+                return {"scripts": []}
+
+            @staticmethod
+            def raise_for_status():
+                return None
+
+        core._cache.clear()
+        browser_token = user_auth.browser.set("script-panel-test-browser")
+        context_token = user_auth.user_api_context.set(True)
+        try:
+            with patch.object(user_auth, "access_token", return_value="technician-access-token"), \
+                 patch.object(core, "token", side_effect=AssertionError("machine token must not be used")), \
+                 patch.object(core.requests, "request", return_value=Response()) as request:
+                result = core.http_request("GET", "/v2/automation/scripts")
+            self.assertEqual(result, {"scripts": []})
+            self.assertEqual(
+                request.call_args.kwargs["headers"]["Authorization"],
+                "Bearer technician-access-token",
+            )
+
+            with patch.object(user_auth, "access_token", return_value=None), \
+                 patch.object(core, "token", side_effect=AssertionError("machine token fallback is forbidden")) as machine_token:
+                with self.assertRaisesRegex(ValueError, "technician session"):
+                    core.http_request("GET", "/v2/automation/scripts")
+                machine_token.assert_not_called()
+        finally:
+            user_auth.user_api_context.reset(context_token)
+            user_auth.browser.reset(browser_token)
+            core._cache.clear()
+
+    def test_script_catalog_bootstrap_does_not_require_machine_credentials(self):
+        catalog = {"getAutomationScripts": {"method": "GET", "path": "/v2/automation/scripts"}}
+        with patch.object(core, "OPS", {}), patch.object(core, "load_ops", return_value=catalog) as load:
+            result = ninja_native._ensure_script_catalog()
+        self.assertEqual(result, catalog)
+        load.assert_called_once_with()
 
     def test_device_scripting_options_fetches_unfiltered_credentials(self):
         with patch.object(core, "http_get", return_value={

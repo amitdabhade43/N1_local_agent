@@ -13,6 +13,8 @@ _state_lock = threading.Lock()
 COOKIE = "n1_user"
 # Which browser is making the current request. Empty means nobody: script runs are refused.
 browser = ContextVar("ninja_browser", default="")
+# Set only while executing the dedicated Run Script panel API workflow.
+user_api_context = ContextVar("ninja_user_api_context", default=False)
 
 
 def _default_redirect_uri():

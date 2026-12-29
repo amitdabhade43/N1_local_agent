@@ -1770,13 +1770,18 @@ class ScriptRunRequest(BaseModel):
 
 @app.post("/api/ninja-auth/{step}")
 async def ninja_auth(step: str):
-    ninja_native._ensure()
     if step == "login":
-        return {"url": user_auth.login_url()}
+        try:
+            return {"url": user_auth.login_url()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     if step == "logout":
         user_auth.logout()
         ninja_native.core._cache.clear()
-    return {"signed_in": user_auth.signed_in()}
+        return {"signed_in": False}
+    if step == "status":
+        return {"signed_in": user_auth.signed_in()}
+    raise HTTPException(status_code=404, detail="Unknown authentication step.")
 
 
 @app.get("/oauth/callback", include_in_schema=False)
@@ -1797,17 +1802,29 @@ async def script_run(step: str, req: ScriptRunRequest, batch_id: str = ""):
         raise HTTPException(status_code=400, detail="The script run panel needs AGENT_BACKEND=native.")
     import script_batch as sb
     calls = {
-        "scripts": lambda: (ninja_native._ensure(), {"scripts": sb.scripts()})[1],
         "options": lambda: sb.options(req.script_id, req.devices),
         "prepare": lambda: sb.prepare(req.session_id, req.script_id, req.devices, req.parameters, req.run_as),
         "approve": lambda: sb.decide(batch_id, req.session_id, True),
         "reject": lambda: sb.decide(batch_id, req.session_id, False),
         "result": lambda: sb.result(req.device_id, req.script_name, req.since),
     }
-    if step not in calls:
+    if step not in calls and step != "scripts":
         raise HTTPException(status_code=404, detail="Unknown step.")
+
+    def execute_script_panel_request():
+        context_token = user_auth.user_api_context.set(True)
+        try:
+            if not user_auth.signed_in():
+                raise RuntimeError("Sign in to NinjaOne before using the Run Script panel.")
+            if step == "scripts":
+                ninja_native._ensure_script_catalog()
+                return {"scripts": sb.scripts()}
+            return calls[step]()
+        finally:
+            user_auth.user_api_context.reset(context_token)
+
     try:
-        return await asyncio.to_thread(calls[step])
+        return await asyncio.to_thread(execute_script_panel_request)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)[:600])
 

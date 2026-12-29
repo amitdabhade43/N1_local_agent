@@ -311,6 +311,13 @@ def _ensure():
     _ready = True
 
 
+def _ensure_script_catalog():
+    """Load the local OpenAPI catalog without requiring machine-to-machine credentials."""
+    if not core.OPS:
+        core.OPS = core.load_ops()
+    return core.OPS
+
+
 
 _AFFIRMATIVE_REPLY_RE = re.compile(r"^(?:yes|yeah|yep|sure|approved|approve|proceed|go ahead|do it|confirm|confirmed)\s*[.!]?$", re.I)
 

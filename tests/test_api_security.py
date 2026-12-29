@@ -43,6 +43,45 @@ def test_health_is_public(client):
     assert client.get("/api/health").status_code != 401
 
 
+def test_technician_login_and_status_do_not_require_machine_credentials(client, monkeypatch):
+    import app as app_module
+    monkeypatch.setattr(
+        app_module.ninja_native, "_ensure",
+        lambda: pytest.fail("technician OAuth must not initialize client-credentials API access"),
+    )
+    monkeypatch.setattr(
+        app_module.user_auth, "login_url",
+        lambda: "https://eu.ninjarmm.com/ws/oauth/authorize?state=test",
+    )
+    headers = {"x-n1-token": client.token}
+    status = client.post("/api/ninja-auth/status", headers=headers)
+    login = client.post("/api/ninja-auth/login", headers=headers)
+    assert status.status_code == 200
+    assert "signed_in" in status.json()
+    assert login.status_code == 200
+    assert login.json()["url"].endswith("state=test")
+
+
+def test_script_catalog_route_uses_technician_context(client, monkeypatch):
+    import app as app_module
+    import script_batch
+    monkeypatch.setattr(app_module.user_auth, "signed_in", lambda: True)
+    monkeypatch.setattr(app_module.ninja_native, "_ensure_script_catalog", lambda: None)
+
+    def scripts_in_user_context():
+        assert app_module.user_auth.user_api_context.get() is True
+        return [{"id": 71, "name": "Approved inventory check"}]
+
+    monkeypatch.setattr(script_batch, "scripts", scripts_in_user_context)
+    response = client.post(
+        "/api/script-run/scripts",
+        headers={"x-n1-token": client.token},
+        json={"session_id": "test-script-panel"},
+    )
+    assert response.status_code == 200
+    assert response.json()["scripts"][0]["id"] == 71
+
+
 def test_foreign_host_header_rejected(client):
     r = client.get("/", headers={"host": "evil.example.com"})
     assert r.status_code == 400

@@ -65,16 +65,25 @@
         if (!result.url) throw new Error("The Local Agent did not return an OAuth sign-in URL.");
         authTab.location.replace(result.url);
         const timer = setInterval(async () => {
-          if (!card.isConnected || await refresh()) { clearInterval(timer); if (card.isConnected) loadRunAs(); }
+          if (!card.isConnected) { clearInterval(timer); return; }
+          if (await refresh()) {
+            clearInterval(timer);
+            await loadScripts();
+            loadRunAs();
+          }
         }, 2000);
       } catch (e) {
         authTab.close();
         who.textContent = "Sign-in could not start: " + e.message;
       }
     };
-    signOut.onclick = async () => { await auth("logout"); await refresh(); loadRunAs(); };
-    refresh();
-    let list = [];
+    signOut.onclick = async () => {
+      await auth("logout");
+      await refresh();
+      resetScriptCatalog();
+      note.textContent = "Signed out. Sign in to load the approved script library.";
+    };
+    let list = [], scriptsLoaded = false, scriptsLoading = false;
     const refs = () => targets.value.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
     const inputs = () => [...params.querySelectorAll("[data-name]")];
     const values = () => Object.fromEntries(inputs().filter(i => i.value).map(i => [i.dataset.name, i.value]));
@@ -190,12 +199,42 @@
       if (results.some(r => r.ok)) box.append(check);
     }
 
-    api("scripts", {}).then(d => {
-      list = d.scripts;
-      os.append(new Option("All", ""), ...[...new Set(list.flatMap(s => s.os))].sort().map(x => new Option(x, x)));
-      fillScripts();
-      note.textContent = "";
-    }).catch(e => { note.textContent = e.message; });
+    function resetScriptCatalog() {
+      list = [];
+      scriptsLoaded = false;
+      os.replaceChildren(new Option("All", ""));
+      script.replaceChildren(new Option("Sign in to load scripts", ""));
+      params.replaceChildren();
+      runAs.replaceChildren(new Option("Default", ""));
+      review.disabled = true;
+    }
+
+    async function loadScripts() {
+      if (scriptsLoaded || scriptsLoading) return;
+      scriptsLoading = true;
+      note.textContent = "Loading approved script library…";
+      try {
+        const data = await api("scripts", {});
+        list = Array.isArray(data.scripts) ? data.scripts : [];
+        os.replaceChildren(new Option("All", ""),
+          ...[...new Set(list.flatMap(s => s.os))].sort().map(x => new Option(x, x)));
+        fillScripts();
+        scriptsLoaded = true;
+        note.textContent = list.length ? "" : "No active scripts were returned by NinjaOne.";
+      } catch (e) {
+        note.textContent = e.message;
+      } finally {
+        scriptsLoading = false;
+      }
+    }
+
+    refresh().then(ok => {
+      if (ok) loadScripts();
+      else {
+        resetScriptCatalog();
+        note.textContent = "Sign in to NinjaOne to load the approved script library.";
+      }
+    });
   }
   window.NinjaScriptRun = { mount };
 })();
