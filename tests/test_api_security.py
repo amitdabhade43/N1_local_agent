@@ -5,6 +5,8 @@ from starlette.testclient import TestClient
 
 import n1_security
 import ninja_agent
+import ninja_native
+import user_auth
 
 
 @pytest.fixture(scope="module")
@@ -136,6 +138,59 @@ def test_non_loopback_bind_allowed_with_token_and_hosts(monkeypatch):
     monkeypatch.setenv("N1_API_TOKEN", "x" * 32)
     monkeypatch.setenv("ALLOWED_HOSTS", "n1.corp")
     n1_security.assert_safe_bind("0.0.0.0")
+
+
+@pytest.mark.parametrize("question", [
+    "i want script list",
+    "list scripts",
+    "show automation scripts",
+])
+def test_chat_script_list_uses_technician_session_without_machine_credentials(question, monkeypatch):
+    import script_batch
+
+    browser_token = user_auth.browser.set("chat-script-list-test-browser")
+    try:
+        monkeypatch.setattr(
+            ninja_native, "_ensure",
+            lambda: pytest.fail("script-list fast path must not require machine credentials"),
+        )
+        monkeypatch.setattr(ninja_native, "_ensure_script_catalog", lambda: None)
+        monkeypatch.setattr(user_auth, "access_token", lambda force=False: "technician-token")
+        monkeypatch.setattr(user_auth, "signed_in", lambda: True)
+
+        def scripts_in_technician_context():
+            assert user_auth.user_api_context.get() is True
+            return [{"id": 71, "name": "Approved inventory check",
+                     "language": "PowerShell", "os": ["WINDOWS"]}]
+
+        monkeypatch.setattr(script_batch, "scripts", scripts_in_technician_context)
+        answer, activity = ninja_native._try_fast_path("chat-script-list", question)
+        assert "Approved inventory check" in answer
+        assert "ID 71" in answer
+        assert activity[0]["tool"] == "list_automation_scripts"
+    finally:
+        user_auth.browser.reset(browser_token)
+
+
+def test_chat_script_list_explains_technician_sign_in_without_machine_fallback(monkeypatch):
+    import script_batch
+
+    browser_token = user_auth.browser.set("chat-script-list-unsigned-browser")
+    try:
+        monkeypatch.setattr(
+            ninja_native, "_ensure",
+            lambda: pytest.fail("script-list fast path must not require machine credentials"),
+        )
+        monkeypatch.setattr(user_auth, "access_token", lambda force=False: None)
+        monkeypatch.setattr(
+            script_batch, "scripts",
+            lambda: pytest.fail("unsigned requests must not reach the NinjaOne API"),
+        )
+        answer, activity = ninja_native._try_fast_path("chat-script-list", "i want script list")
+        assert "Sign in to NinjaOne" in answer
+        assert activity[0]["stage"] == "technician_sign_in_required"
+    finally:
+        user_auth.browser.reset(browser_token)
 
 
 def _pending(action_id="a1", session_id="s1"):
