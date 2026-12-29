@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from openai import OpenAI
 
 import ninja_agent as core
+import user_auth
 from generative_ui import UI_TOOL, build_ui_spec, extract_ui_evidence
 
 try:
@@ -318,6 +319,78 @@ def _ensure_script_catalog():
     return core.OPS
 
 
+_SCRIPT_LIST_REQUEST_RE = re.compile(
+    r"\\b(?:list|show|display|get|fetch|retrieve|enumerate)\\b.{0,50}"
+    r"\\b(?:automation\\s+|library\\s+)?scripts?\\b"
+    r"|\\b(?:automation\\s+|library\\s+)?scripts?\\s+list\\b"
+    r"|\\bi\\s+(?:want|need)\\s+(?:the\\s+)?(?:automation\\s+|library\\s+)?scripts?\\b"
+    r"|\\bavailable\\s+(?:automation\\s+|library\\s+)?scripts?\\b",
+    re.I,
+)
+
+
+def _try_automation_script_list(question):
+    """List approved-library metadata with the current browser's technician token."""
+    text = re.sub(r"\\s+", " ", str(question or "").strip())
+    if not _SCRIPT_LIST_REQUEST_RE.search(text):
+        return None
+    if re.search(
+        r"\\b(?:for|on|to|compatible with|available on)\\b|"
+        r"\\b(?:run|execute|launch|invoke)\\b",
+        text,
+        re.I,
+    ):
+        return None
+
+    if not user_auth.browser.get() or not user_auth.access_token():
+        answer = (
+            "To list the NinjaOne script library in chat, first sign in using "
+            "the Sign in to NinjaOne button in the Run Script panel. "
+            "This lookup uses your technician session; machine-to-machine credentials are not required."
+        )
+        return answer, [
+            {"kind": "policy", "stage": "technician_sign_in_required",
+             "message": "Script-library reads require the signed-in browser's technician session."}
+        ]
+
+    context_token = user_auth.user_api_context.set(True)
+    try:
+        _ensure_script_catalog()
+        import script_batch
+        scripts = script_batch.scripts()
+    except Exception as exc:
+        answer = (
+            "I couldn't retrieve the NinjaOne automation library using the signed-in technician account "
+            f"({type(exc).__name__}: {str(exc)[:240]}). Check the technician's script-library permissions and try again."
+        )
+        return answer, [
+            {"kind": "call", "tool": "list_automation_scripts", "arguments": {"active": True}},
+            {"kind": "result", "tool": "list_automation_scripts", "result": answer},
+        ]
+    finally:
+        user_auth.user_api_context.reset(context_token)
+
+    rows = []
+    for item in scripts[:100]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "Unnamed script")
+        script_id = item.get("id", "unknown")
+        language = str(item.get("language") or "language not specified")
+        operating_systems = item.get("os") or []
+        os_label = ", ".join(str(value) for value in operating_systems) or "OS not specified"
+        rows.append(f"{len(rows) + 1}. **{name}** — ID {script_id}; {language}; {os_label}")
+    total = len(scripts)
+    answer = (
+        f"Found {total} active NinjaOne automation script(s)."
+        + (" Showing the first 100:" if total > 100 else "")
+        + ("\\n" + "\\n".join(rows) if rows else "\\nNo active scripts were returned.")
+    )
+    return answer, [
+        {"kind": "call", "tool": "list_automation_scripts", "arguments": {"active": True}},
+        {"kind": "result", "tool": "list_automation_scripts", "result": answer[:6000]},
+    ]
+
 
 _AFFIRMATIVE_REPLY_RE = re.compile(r"^(?:yes|yeah|yep|sure|approved|approve|proceed|go ahead|do it|confirm|confirmed)\s*[.!]?$", re.I)
 
@@ -547,6 +620,9 @@ def _try_fast_path(session_id, content):
             )
             return refusal, [{"kind": "policy", "stage": "blocked_delete",
                               "message": "Delete requests are blocked; no NinjaOne API operation was called."}]
+        script_list_result = _try_automation_script_list(question)
+        if script_list_result is not None:
+            return script_list_result
         _ensure()
         history = _sessions.get(session_id, [])
         resumed_question, clarification = _resolve_device_access_clarification(
