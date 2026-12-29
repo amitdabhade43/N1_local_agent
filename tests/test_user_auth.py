@@ -46,6 +46,47 @@ def test_browser_cookie_is_reused_for_callback(monkeypatch):
     assert "n1_user=" in first.headers["set-cookie"]
 
 
+def test_login_url_uses_ninjaone_web_authorization_parameters(monkeypatch):
+    config = {
+        "id": "client-id",
+        "secret": "client-secret",
+        "redirect": "http://localhost:8080/oauth/callback",
+        "scope": "monitoring management offline_access",
+        "authorize": "https://eu.ninjarmm.com/ws/oauth/authorize",
+        "token": "https://eu.ninjarmm.com/oauth/token",
+    }
+    monkeypatch.setattr(user_auth, "_config", lambda: config)
+    token = user_auth.browser.set("browser-login-url")
+    try:
+        url = user_auth.login_url()
+        query = parse_qs(urlsplit(url).query)
+        assert urlsplit(url).path == "/ws/oauth/authorize"
+        assert query["response_type"] == ["code"]
+        assert query["client_id"] == ["client-id"]
+        assert query["client_secret"] == ["client-secret"]
+        assert query["redirect_uri"] == [config["redirect"]]
+        assert query["scope"] == [config["scope"]]
+        assert len(query["state"][0]) >= 24
+    finally:
+        user_auth.browser.reset(token)
+
+
+def test_login_url_requires_web_client_secret(monkeypatch):
+    config = {
+        "id": "client-id", "secret": "", "redirect": "http://localhost:8080/oauth/callback",
+        "scope": "monitoring management offline_access",
+        "authorize": "https://eu.ninjarmm.com/ws/oauth/authorize",
+        "token": "https://eu.ninjarmm.com/oauth/token",
+    }
+    monkeypatch.setattr(user_auth, "_config", lambda: config)
+    token = user_auth.browser.set("browser-no-secret")
+    try:
+        with pytest.raises(ValueError, match="client ID and client secret"):
+            user_auth.login_url()
+    finally:
+        user_auth.browser.reset(token)
+
+
 def test_oauth_state_is_bound_to_same_browser_and_consumed_once(monkeypatch):
     config = {
         "id": "client-id",
@@ -73,6 +114,43 @@ def test_oauth_state_is_bound_to_same_browser_and_consumed_once(monkeypatch):
             user_auth.complete("authorization-code", state)
     finally:
         user_auth.browser.reset(token)
+
+
+def test_token_exchange_falls_back_to_ws_endpoint_on_404(monkeypatch):
+    config = {
+        "id": "client-id",
+        "secret": "client-secret",
+        "redirect": "http://localhost:8080/oauth/callback",
+        "scope": "monitoring management offline_access",
+        "authorize": "https://eu.ninjarmm.com/ws/oauth/authorize",
+        "token": "https://eu.ninjarmm.com/oauth/token",
+    }
+    monkeypatch.setattr(user_auth, "_config", lambda: config)
+    monkeypatch.delenv("NINJA_TOKEN_URL", raising=False)
+    responses = [
+        type("Response", (), {"status_code": 404, "text": "not found"})(),
+        type("Response", (), {
+            "status_code": 200,
+            "json": lambda self: {"access_token": "user-access-token", "expires_in": 3600},
+        })(),
+    ]
+    calls = []
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        return responses.pop(0)
+    monkeypatch.setattr(user_auth.requests, "post", post)
+    user_auth._users.pop("browser-token-fallback", None)
+    user_auth._request_token(
+        {"grant_type": "authorization_code", "code": "auth-code",
+         "redirect_uri": config["redirect"]},
+        "browser-token-fallback",
+    )
+    assert [call[0] for call in calls] == [
+        "https://eu.ninjarmm.com/oauth/token",
+        "https://eu.ninjarmm.com/ws/oauth/token",
+    ]
+    assert calls[0][1]["data"]["client_secret"] == "client-secret"
+    assert user_auth._users["browser-token-fallback"]["access"] == "user-access-token"
 
 
 def test_oauth_state_rejects_different_browser_session(monkeypatch):

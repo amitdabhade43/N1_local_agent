@@ -104,7 +104,7 @@ def _config():
         "secret": os.getenv("NINJA_USER_CLIENT_SECRET") or core.CSECRET,
         "redirect": os.getenv("NINJA_REDIRECT_URI") or _default_redirect_uri(),
         "scope": os.getenv("NINJA_USER_SCOPE", "monitoring management offline_access"),
-        "authorize": os.getenv("NINJA_AUTHORIZE_URL") or core.BASE + "/oauth/authorize",
+        "authorize": os.getenv("NINJA_AUTHORIZE_URL") or core.BASE + "/ws/oauth/authorize",
         "token": core.TOKEN_URL or core.BASE + "/oauth/token",
     }
 
@@ -114,20 +114,32 @@ def login_url():
     sid = browser.get()
     if not sid:
         raise ValueError("No browser session.")
+    if not c["id"] or not c["secret"]:
+        raise ValueError("NinjaOne Web OAuth sign-in requires a client ID and client secret. Set NINJA_USER_CLIENT_ID/SECRET or NINJA_CLIENT_ID/SECRET in .env.")
     now = time.time()
     with _state_lock:
         for old in [k for k, v in _state.items() if v[0] < now]:
             _state.pop(old, None)
         _state[state] = (now + 600, sid)
     return c["authorize"] + "?" + urlencode({
-        "response_type": "code", "client_id": c["id"], "redirect_uri": c["redirect"],
-        "scope": c["scope"], "state": state})
+        "response_type": "code", "client_id": c["id"], "client_secret": c["secret"],
+        "redirect_uri": c["redirect"], "scope": c["scope"], "state": state})
 
 
 def _request_token(form, sid):
     c = _config()
-    response = requests.post(c["token"], timeout=30,
-                             data={**form, "client_id": c["id"], "client_secret": c["secret"]})
+    payload = {**form, "client_id": c["id"], "client_secret": c["secret"]}
+    response = requests.post(c["token"], timeout=30, data=payload)
+    # NinjaOne documents /ws/oauth/token for its Web authorization-code flow.
+    # Some regional tenants also expose /oauth/token; mirror the native client
+    # credential flow's compatibility fallback when the default route is absent.
+    if (
+        response.status_code in {404, 405}
+        and not os.getenv("NINJA_TOKEN_URL", "").strip()
+        and c["token"].rstrip("/").endswith("/oauth/token")
+    ):
+        legacy_token_url = c["token"].rstrip("/")[:-len("/oauth/token")] + "/ws/oauth/token"
+        response = requests.post(legacy_token_url, timeout=30, data=payload)
     if response.status_code != 200:
         raise ValueError(f"NinjaOne sign-in failed (HTTP {response.status_code}): {response.text[:200]}")
     data = response.json()
