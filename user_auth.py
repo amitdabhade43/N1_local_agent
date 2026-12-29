@@ -105,7 +105,7 @@ def _config():
         "redirect": os.getenv("NINJA_REDIRECT_URI") or _default_redirect_uri(),
         "scope": os.getenv("NINJA_USER_SCOPE", "monitoring management offline_access"),
         "authorize": os.getenv("NINJA_AUTHORIZE_URL") or core.BASE + "/ws/oauth/authorize",
-        "token": core.TOKEN_URL or core.BASE + "/oauth/token",
+        "token": os.getenv("NINJA_USER_TOKEN_URL") or core.BASE + "/ws/oauth/token",
     }
 
 
@@ -135,11 +135,17 @@ def _request_token(form, sid):
     # credential flow's compatibility fallback when the default route is absent.
     if (
         response.status_code in {404, 405}
-        and not os.getenv("NINJA_TOKEN_URL", "").strip()
-        and c["token"].rstrip("/").endswith("/oauth/token")
+        and not os.getenv("NINJA_USER_TOKEN_URL", "").strip()
     ):
-        legacy_token_url = c["token"].rstrip("/")[:-len("/oauth/token")] + "/ws/oauth/token"
-        response = requests.post(legacy_token_url, timeout=30, data=payload)
+        token_url = c["token"].rstrip("/")
+        if token_url.endswith("/ws/oauth/token"):
+            fallback_url = token_url[:-len("/ws/oauth/token")] + "/oauth/token"
+        elif token_url.endswith("/oauth/token"):
+            fallback_url = token_url[:-len("/oauth/token")] + "/ws/oauth/token"
+        else:
+            fallback_url = ""
+        if fallback_url and fallback_url != token_url:
+            response = requests.post(fallback_url, timeout=30, data=payload)
     if response.status_code != 200:
         raise ValueError(f"NinjaOne sign-in failed (HTTP {response.status_code}): {response.text[:200]}")
     data = response.json()

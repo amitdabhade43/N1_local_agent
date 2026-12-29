@@ -46,6 +46,17 @@ def test_browser_cookie_is_reused_for_callback(monkeypatch):
     assert "n1_user=" in first.headers["set-cookie"]
 
 
+def test_technician_token_endpoint_does_not_reuse_machine_token_override(monkeypatch):
+    monkeypatch.setenv("NINJA_TOKEN_URL", "https://eu.ninjarmm.com/oauth/token")
+    monkeypatch.delenv("NINJA_USER_TOKEN_URL", raising=False)
+    import ninja_agent as core
+    monkeypatch.setattr(core, "BASE", "https://eu.ninjarmm.com")
+    monkeypatch.setattr(core, "TOKEN_URL", "https://eu.ninjarmm.com/oauth/token")
+    monkeypatch.setattr(user_auth, "_default_redirect_uri", lambda: "http://127.0.0.1:8080/oauth/callback")
+    config = user_auth._config()
+    assert config["token"] == "https://eu.ninjarmm.com/ws/oauth/token"
+
+
 def test_login_url_uses_ninjaone_web_authorization_parameters(monkeypatch):
     config = {
         "id": "client-id",
@@ -123,10 +134,10 @@ def test_token_exchange_falls_back_to_ws_endpoint_on_404(monkeypatch):
         "redirect": "http://localhost:8080/oauth/callback",
         "scope": "monitoring management offline_access",
         "authorize": "https://eu.ninjarmm.com/ws/oauth/authorize",
-        "token": "https://eu.ninjarmm.com/oauth/token",
+        "token": "https://eu.ninjarmm.com/ws/oauth/token",
     }
     monkeypatch.setattr(user_auth, "_config", lambda: config)
-    monkeypatch.delenv("NINJA_TOKEN_URL", raising=False)
+    monkeypatch.delenv("NINJA_USER_TOKEN_URL", raising=False)
     responses = [
         type("Response", (), {"status_code": 404, "text": "not found"})(),
         type("Response", (), {
@@ -146,8 +157,8 @@ def test_token_exchange_falls_back_to_ws_endpoint_on_404(monkeypatch):
         "browser-token-fallback",
     )
     assert [call[0] for call in calls] == [
-        "https://eu.ninjarmm.com/oauth/token",
         "https://eu.ninjarmm.com/ws/oauth/token",
+        "https://eu.ninjarmm.com/oauth/token",
     ]
     assert calls[0][1]["data"]["client_secret"] == "client-secret"
     assert user_auth._users["browser-token-fallback"]["access"] == "user-access-token"
