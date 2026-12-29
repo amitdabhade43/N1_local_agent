@@ -63,11 +63,19 @@ def devices(refs):
 
 
 def options(script_id, refs):
-    script, found = core._script_by_id(script_id), devices(refs)
+    try:
+        script_id = int(script_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("script_id must be a positive NinjaOne library script ID.") from exc
+    if script_id <= 0:
+        raise ValueError("script_id must be a positive NinjaOne library script ID.")
+
+    # The device scripting-options response already tells us whether this script
+    # is compatible. Do not re-fetch the full automation library just to populate
+    # this menu; the prepare/approval path independently rechecks active status.
+    found = devices(refs)
     blocked, role_map = [], {}
     for device in found:
-        # Fetch the complete per-device response. Roles are not inferred from the
-        # script language; each returned identifier remains the execution value.
         data = core._device_script_options(device["id"])
         script_available = any(
             isinstance(x, dict) and x.get("type") == "SCRIPT"
@@ -77,10 +85,18 @@ def options(script_id, refs):
         if not script_available:
             blocked.append(device["name"])
         creds = data.get("credentials") or {}
-        have = {str(r): str(r) for r in creds.get("roles") or [] if r not in (None, "")}
-        have.update({str(c["id"]): str(c.get("name") or c["id"])
-                     for c in creds.get("credentials") or []
-                     if isinstance(c, dict) and c.get("id") is not None})
+        api_options = {
+            str(role): str(role)
+            for role in creds.get("roles") or []
+            if role not in (None, "")
+        }
+        api_options.update({
+            str(item["id"]): str(item.get("name") or item["id"])
+            for item in creds.get("credentials") or []
+            if isinstance(item, dict) and item.get("id") is not None
+        })
+        have = dict(api_options)
+        documented_options = set()
         if script_available:
             for identifier, label in _documented_run_as_for_device(device):
                 existing = next(
@@ -90,9 +106,19 @@ def options(script_id, refs):
                 if existing is not None and existing != identifier:
                     have.pop(existing)
                 have[identifier] = label
+                documented_options.add(identifier.casefold())
+        api_option_ids = {key.casefold() for key in api_options}
         for key, label in have.items():
             display_name = RUN_AS_LABELS.get(key.casefold(), label)
-            entry = role_map.setdefault(key, {"id": key, "name": display_name, "available_on": []})
+            entry = role_map.setdefault(key, {
+                "id": key,
+                "name": display_name,
+                "available_on": [],
+                "reported_by_ninjaone": False,
+                "documented_builtin": False,
+            })
+            entry["reported_by_ninjaone"] |= key.casefold() in api_option_ids
+            entry["documented_builtin"] |= key.casefold() in documented_options
             if device["name"] not in entry["available_on"]:
                 entry["available_on"].append(device["name"])
     return {"devices": found, "incompatible": blocked,
