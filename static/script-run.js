@@ -119,9 +119,13 @@
           return option;
         }));
         if ([...runAs.options].some(x => x.value === keep && !x.disabled)) runAs.value = keep;
+        const reported = o.run_as.filter(r => r.reported_by_ninjaone).length;
+        const builtins = o.run_as.filter(r => r.documented_builtin).length;
         runNote.textContent = o.run_as.length
-          ? o.run_as.length + " run-as option(s) returned by NinjaOne; options unavailable on every selected device are disabled."
-          : "NinjaOne returned no credential roles or credential identifiers for these devices.";
+          ? o.run_as.length + " run-as choice(s) available (" + reported
+            + " reported by NinjaOne; " + builtins
+            + " documented platform built-in(s) included). Options unavailable on every selected device are disabled."
+          : "No run-as credential roles or documented platform defaults are available for these devices.";
         note.textContent = o.devices.map(d => d.name + " (ID " + d.id + (d.os ? ", " + d.os : "") + ")").join(", ")
           + (o.incompatible.length ? " · Script not compatible with: " + o.incompatible.join(", ") : "");
       } catch (e) { if (call === latest) runNote.textContent = e.message; }
