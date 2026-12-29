@@ -320,23 +320,23 @@ def _ensure_script_catalog():
 
 
 _SCRIPT_LIST_REQUEST_RE = re.compile(
-    r"\\b(?:list|show|display|get|fetch|retrieve|enumerate)\\b.{0,50}"
-    r"\\b(?:automation\\s+|library\\s+)?scripts?\\b"
-    r"|\\b(?:automation\\s+|library\\s+)?scripts?\\s+list\\b"
-    r"|\\bi\\s+(?:want|need)\\s+(?:the\\s+)?(?:automation\\s+|library\\s+)?scripts?\\b"
-    r"|\\bavailable\\s+(?:automation\\s+|library\\s+)?scripts?\\b",
+    r"\b(?:list|show|display|get|fetch|retrieve|enumerate)\b.{0,50}"
+    r"\b(?:automation\s+|library\s+)?scripts?\b"
+    r"|\b(?:automation\s+|library\s+)?scripts?\s+list\b"
+    r"|\bi\s+(?:want|need)\s+(?:the\s+)?(?:automation\s+|library\s+)?scripts?\b"
+    r"|\bavailable\s+(?:automation\s+|library\s+)?scripts?\b",
     re.I,
 )
 
 
 def _try_automation_script_list(question):
     """List approved-library metadata with the current browser's technician token."""
-    text = re.sub(r"\\s+", " ", str(question or "").strip())
+    text = re.sub(r"\s+", " ", str(question or "").strip())
     if not _SCRIPT_LIST_REQUEST_RE.search(text):
         return None
     if re.search(
-        r"\\b(?:for|on|to|compatible with|available on)\\b|"
-        r"\\b(?:run|execute|launch|invoke)\\b",
+        r"\b(?:for|on|to|compatible with|available on)\b|"
+        r"\b(?:run|execute|launch|invoke)\b",
         text,
         re.I,
     ):
@@ -384,13 +384,12 @@ def _try_automation_script_list(question):
     answer = (
         f"Found {total} active NinjaOne automation script(s)."
         + (" Showing the first 100:" if total > 100 else "")
-        + ("\\n" + "\\n".join(rows) if rows else "\\nNo active scripts were returned.")
+        + ("\n" + "\n".join(rows) if rows else "\nNo active scripts were returned.")
     )
     return answer, [
         {"kind": "call", "tool": "list_automation_scripts", "arguments": {"active": True}},
         {"kind": "result", "tool": "list_automation_scripts", "result": answer[:6000]},
     ]
-
 
 _AFFIRMATIVE_REPLY_RE = re.compile(r"^(?:yes|yeah|yep|sure|approved|approve|proceed|go ahead|do it|confirm|confirmed)\s*[.!]?$", re.I)
 
