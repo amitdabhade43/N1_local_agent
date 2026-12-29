@@ -352,6 +352,40 @@ class AutomationLibraryWorkflowTests(unittest.TestCase):
                 }))
             self.assertTrue(result["approval_required"], result)
 
+    def test_script_panel_approval_uses_web_oauth_management_scope(self):
+        prepared = self._prepare()
+        original_scope = core.SCOPE
+        core.SCOPE = "monitoring"
+        context_token = user_auth.user_api_context.set(True)
+        try:
+            with patch.object(user_auth, "_config", return_value={"scope": "monitoring management offline_access"}), \
+                 patch.object(core, "_script_by_id", return_value=self.script), \
+                 patch.object(core, "_device_script_options", return_value=self.options), \
+                 patch.object(core, "http_request", return_value={"status": "accepted"}) as request:
+                result = core.execute_pending_action(prepared["action_id"], "automation-session")
+            self.assertTrue(result["ok"], result)
+            request.assert_called_once()
+        finally:
+            user_auth.user_api_context.reset(context_token)
+            core.SCOPE = original_scope
+
+    def test_script_panel_approval_rejects_missing_web_management_scope_even_if_machine_scope_has_it(self):
+        prepared = self._prepare()
+        original_scope = core.SCOPE
+        core.SCOPE = "monitoring management"
+        context_token = user_auth.user_api_context.set(True)
+        try:
+            with patch.object(user_auth, "_config", return_value={"scope": "monitoring"}), \
+                 patch.object(core, "http_request") as request:
+                result = core.execute_pending_action(prepared["action_id"], "automation-session")
+            self.assertFalse(result["ok"])
+            self.assertIn("NINJA_USER_SCOPE", result["error"])
+            self.assertIn(prepared["action_id"], core._pending_actions)
+            request.assert_not_called()
+        finally:
+            user_auth.user_api_context.reset(context_token)
+            core.SCOPE = original_scope
+
     def test_system_run_as_survives_approval_recheck_without_credential_api_entry(self):
         options = dict(self.options, credentials={"roles": [], "credentials": []})
         with patch.object(core, "_script_by_id", return_value=self.script), patch.object(

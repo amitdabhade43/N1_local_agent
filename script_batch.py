@@ -134,8 +134,10 @@ def decide(batch_id, session_id, approve):
         batch = _batches.get(batch_id)
         if not batch or batch["session_id"] != session_id:
             raise ValueError("Approval request not found or already used.")
-        if approve and "management" not in core.SCOPE.lower().split():
-            raise ValueError("NINJA_SCOPE needs 'management'. The request is still pending.")
+        scope_name = "NINJA_USER_SCOPE" if user_auth.user_api_context.get() else "NINJA_SCOPE"
+        scope_value = user_auth._config().get("scope", "") if user_auth.user_api_context.get() else core.SCOPE
+        if approve and "management" not in str(scope_value).lower().replace(",", " ").split():
+            raise ValueError(f"{scope_name} needs 'management'. The request is still pending.")
         if approve and not user_auth.signed_in():
             raise ValueError("Sign in to NinjaOne, then approve again. The request is still pending.")
         _batches.pop(batch_id)

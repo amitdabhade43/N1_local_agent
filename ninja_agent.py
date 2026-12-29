@@ -1293,14 +1293,17 @@ def execute_pending_action(action_id, session_id):
             return {"ok": False, "error": "Approval request expired. Ask the agent to prepare it again."}
         # Check scope BEFORE consuming: a configuration problem must not destroy the
         # prepared action; the user can fix .env and approve the same card again.
-        scopes = set(re.split(r"[\s,]+", SCOPE.strip().lower()))
+        panel_scope = bool(user_auth.user_api_context.get())
+        scope_value = user_auth._config().get("scope", "") if panel_scope else SCOPE
+        scope_name = "NINJA_USER_SCOPE" if panel_scope else "NINJA_SCOPE"
+        scopes = set(re.split(r"[\s,]+", str(scope_value).strip().lower()))
         if "management" not in scopes:
             return {
                 "ok": False,
                 "error": (
-                    "The configured NINJA_SCOPE does not include 'management'. "
-                    "Enable the Management scope for this NinjaOne OAuth app and set "
-                    "NINJA_SCOPE=monitoring management in .env before approving write operations. "
+                    f"The configured {scope_name} does not include 'management'. "
+                    f"Enable the Management scope for this NinjaOne OAuth app and add "
+                    f"'management' to {scope_name} in .env before approving write operations. "
                     "The prepared action stays pending until it expires."
                 ),
             }
